@@ -31,6 +31,10 @@ interface CampaignDetail {
   trackedLinks: Array<{ destinationUrl: string }>;
   postId: string | null;
   postUrl: string | null;
+  triggerType: "COMMENT" | "REEL_SHARE";
+  allPosts: boolean;
+  matchAllComments: boolean;
+  dmEnabled: boolean;
   instagramAccountId: string;
   instagramAccount: { id: string; username: string };
 }
@@ -53,6 +57,9 @@ export default function EditCampaignPage() {
   const [allowRepeatDMs, setAllowRepeatDMs] = useState(false);
   const [instagramUsername, setInstagramUsername] = useState("");
   const [linkedPostId, setLinkedPostId] = useState<string | null>(null);
+  const [triggerType, setTriggerType] = useState<"COMMENT" | "REEL_SHARE">("COMMENT");
+  const [matchAllComments, setMatchAllComments] = useState(false);
+  const [dmEnabled, setDmEnabled] = useState(true);
   const [linkedAccountId, setLinkedAccountId] = useState<string | null>(null);
   const [trackedDestinationUrl, setTrackedDestinationUrl] = useState("");
 
@@ -92,7 +99,10 @@ export default function EditCampaignPage() {
         setGoal(campaign.goal ?? "");
         setKeywords(campaign.keywords);
         setInstagramUsername(campaign.instagramAccount.username);
-        setLinkedPostId(campaign.postId ?? null);
+        setLinkedPostId(campaign.allPosts ? null : (campaign.postId ?? null));
+        setTriggerType(campaign.triggerType ?? "COMMENT");
+        setMatchAllComments(campaign.matchAllComments ?? false);
+        setDmEnabled(campaign.dmEnabled ?? true);
         setLinkedAccountId(campaign.instagramAccount.id);
         setWholeWordMatch(campaign.wholeWordMatch);
         setAllowRepeatDMs(campaign.allowRepeatDMs ?? false);
@@ -145,7 +155,9 @@ export default function EditCampaignPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!name || keywords.length === 0 || !getDmMessagePreview()) {
+    const needsKeywords = triggerType === "COMMENT" && !matchAllComments;
+    const sendsDm = dmEnabled || triggerType === "REEL_SHARE";
+    if (!name || (needsKeywords && keywords.length === 0) || (sendsDm && !getDmMessagePreview())) {
       setError("Please fill in all required fields");
       return;
     }
@@ -161,7 +173,9 @@ export default function EditCampaignPage() {
           name,
           goal: goal || null,
           keywords,
-          dmMessage: getDmMessagePreview(),
+          matchAllComments,
+          dmEnabled,
+          dmMessage: sendsDm ? getDmMessagePreview() : "",
           wholeWordMatch,
           isActive,
           commentReplyEnabled,
@@ -260,14 +274,38 @@ export default function EditCampaignPage() {
           </div>
         )}
 
+        {triggerType === "REEL_SHARE" && (
+          <p className="rounded-xl border border-border bg-surface px-4 py-3 text-xs text-muted">
+            Trigger: a reel or post shared with your account via DM.
+          </p>
+        )}
+
         {/* Keywords */}
+        {triggerType === "COMMENT" && (
         <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={matchAllComments}
+              onChange={(e) => setMatchAllComments(e.target.checked)}
+            />
+            Reply to any comment (ignore keywords)
+          </label>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="checkbox"
+              checked={dmEnabled}
+              onChange={(e) => setDmEnabled(e.target.checked)}
+            />
+            Also send a private DM (uncheck for public reply only)
+          </label>
           <label className="block text-sm font-medium text-foreground">
-            Comment Keywords <span className="text-error">*</span>
+            Comment Keywords {!matchAllComments && <span className="text-error">*</span>}
           </label>
           <p className="text-xs text-muted mb-1">When someone comments any of these keywords, the campaign sends the private reply.</p>
           <KeywordInput keywords={keywords} onChange={setKeywords} />
         </div>
+        )}
 
         {/* Comment Reply (public) */}
         <div className="space-y-3">

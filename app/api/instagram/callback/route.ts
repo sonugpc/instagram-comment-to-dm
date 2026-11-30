@@ -30,6 +30,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${baseUrl}/login`);
   }
 
+  // The state is bound to the user who started the flow (login-CSRF protection).
+  if (state.userId && state.userId !== session.user.id) {
+    return NextResponse.redirect(`${baseUrl}/settings?instagram=invalid`);
+  }
+
   const membership = await prisma.workspaceMember.findFirst({
     where: {
       workspaceId: state.workspaceId,
@@ -58,8 +63,6 @@ export async function GET(request: NextRequest) {
     const { accessToken: longLivedToken, expiresIn } =
       await getLongLivedToken(shortLivedToken);
     const userInfo = await getUserInfo(longLivedToken);
-    // ig_id is the classic Instagram Business Account ID used by webhooks (entry.id).
-    // id is the app-scoped user ID returned by the new Business Login API — it differs.
     // ig_id is the classic Instagram Business Account ID used by webhooks (entry.id).
     // id is the app-scoped user ID returned by the new Business Login API — it differs.
     const instagramId = userInfo.ig_id ?? userInfo.id;

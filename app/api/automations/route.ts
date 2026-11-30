@@ -13,14 +13,25 @@ import {
   getCurrentWorkspaceContext,
 } from "@/lib/workspace-access";
 
+const ALL_POSTS_SENTINEL = "ALL";
+
 const createAutomationSchema = z.object({
   name: z.string().min(1).max(100),
   goal: z.string().min(1).max(120).optional().nullable(),
   instagramAccountId: z.string().min(1).optional().nullable(),
-  postId: z.string().min(1),
+  // Required unless allPosts is true.
+  postId: z.string().min(1).optional(),
   postUrl: z.string().url().optional().nullable(),
-  keywords: z.array(z.string().min(1).max(50)).min(1).max(10),
-  dmMessage: z.string().min(1).max(1000),
+  // What starts the workflow.
+  triggerType: z.enum(["COMMENT", "REEL_SHARE"] as const).optional().default("COMMENT"),
+  // Apply to every post/reel on the account.
+  allPosts: z.boolean().optional().default(false),
+  // React to every comment regardless of keywords.
+  matchAllComments: z.boolean().optional().default(false),
+  // false = public reply only, no DM.
+  dmEnabled: z.boolean().optional().default(true),
+  keywords: z.array(z.string().min(1).max(50)).max(10).optional().default([]),
+  dmMessage: z.string().max(1000).optional().default(""),
   trackedDestinationUrl: z.string().url().optional().nullable(),
   isActive: z.boolean().optional().default(true),
   wholeWordMatch: z.boolean().optional().default(true),
@@ -41,13 +52,34 @@ const createAutomationSchema = z.object({
   // Rich DM message type
   dmMessageType: z.enum(["TEXT", "CARD", "CAROUSEL"] as const).optional().default("TEXT"),
   dmMessagePayload: z.record(z.string(), z.unknown()).optional().nullable(),
+}).superRefine((value, ctx) => {
+  const isReel = value.triggerType === "REEL_SHARE";
+  if (!value.allPosts && !value.postId) {
+    ctx.addIssue({ code: "custom", path: ["postId"], message: "Pick a post or enable all posts" });
+  }
+  if (!isReel && !value.matchAllComments && value.keywords.length === 0) {
+    ctx.addIssue({ code: "custom", path: ["keywords"], message: "Add at least one keyword or reply to all comments" });
+  }
+  if (value.dmEnabled && !isReel && !value.dmMessage) {
+    ctx.addIssue({ code: "custom", path: ["dmMessage"], message: "DM message is required" });
+  }
+  if (isReel && (!value.dmEnabled || !value.dmMessage)) {
+    ctx.addIssue({ code: "custom", path: ["dmMessage"], message: "Reel-share campaigns need a DM message" });
+  }
+  if (!value.dmEnabled) {
+    if (isReel || !value.commentReplyEnabled || value.commentReplies.length === 0) {
+      ctx.addIssue({ code: "custom", path: ["commentReplies"], message: "Reply-only campaigns need at least one public reply text" });
+    }
+  }
 });
 
 const updateAutomationSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   goal: z.string().min(1).max(120).optional().nullable(),
-  keywords: z.array(z.string().min(1).max(50)).min(1).max(10).optional(),
-  dmMessage: z.string().min(1).max(1000).optional(),
+  keywords: z.array(z.string().min(1).max(50)).max(10).optional(),
+  dmMessage: z.string().max(1000).optional(),
+  matchAllComments: z.boolean().optional(),
+  dmEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
   wholeWordMatch: z.boolean().optional(),
   reportShareEnabled: z.boolean().optional(),
@@ -310,8 +342,12 @@ export async function POST(request: NextRequest) {
     data: {
       name: parsed.data.name,
       goal: parsed.data.goal,
-      postId: parsed.data.postId,
-      postUrl: parsed.data.postUrl,
+      postId: parsed.data.allPosts ? ALL_POSTS_SENTINEL : parsed.data.postId!,
+      postUrl: parsed.data.allPosts ? null : parsed.data.postUrl,
+      triggerType: parsed.data.triggerType,
+      allPosts: parsed.data.allPosts,
+      matchAllComments: parsed.data.matchAllComments,
+      dmEnabled: parsed.data.dmEnabled,
       keywords: parsed.data.keywords,
       dmMessage: parsed.data.dmMessage,
       isActive: parsed.data.isActive,
@@ -404,6 +440,29 @@ export async function PATCH(request: NextRequest) {
       { success: false, error: "Campaign not found" },
       { status: 404 }
     );
+  }
+
+  const merged = {
+    keywords: parsed.data.keywords ?? existing.keywords,
+    matchAllComments: parsed.data.matchAllComments ?? existing.matchAllComments,
+    dmEnabled: parsed.data.dmEnabled ?? existing.dmEnabled,
+    dmMessage: parsed.data.dmMessage ?? existing.dmMessage,
+    replies: parsed.data.commentReplies ?? existing.commentReplies,
+  };
+  const invalid =
+    existing.triggerType === "COMMENT" &&
+    !merged.matchAllComments &&
+    merged.keywords.length === 0
+      ? "Add at least one keyword or reply to all comments"
+      : merged.dmEnabled && !merged.dmMessage
+        ? "DM message is required"
+        : !merged.dmEnabled && merged.replies.length === 0
+          ? "Reply-only campaigns need at least one public reply text"
+          : existing.triggerType === "REEL_SHARE" && !merged.dmEnabled
+            ? "Reel-share campaigns need a DM message"
+            : null;
+  if (invalid) {
+    return NextResponse.json({ success: false, error: invalid }, { status: 400 });
   }
 
   const { dmMessagePayload, dmMessageType, ...rest } = parsed.data;

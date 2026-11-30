@@ -40,7 +40,20 @@ export interface ProcessPostbackJob {
   commentId?: string;
 }
 
-export type AnyDMJob = ProcessCommentJob | ProcessPostbackJob;
+export interface ProcessReelShareJob {
+  instagramAccountId: string;
+  senderIgsid: string;
+  messageId: string;
+  reelId?: string;
+  reelUrl?: string;
+  reelTitle?: string;
+  requeueAttempt?: number;
+}
+
+export type AnyDMJob =
+  | ProcessCommentJob
+  | ProcessPostbackJob
+  | ProcessReelShareJob;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let dmQueue: Queue<any> | null = null;

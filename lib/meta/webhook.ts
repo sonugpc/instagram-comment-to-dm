@@ -60,6 +60,19 @@ interface WebhookEntry {
       title?: string;
       payload?: string;
     };
+    message?: {
+      mid?: string;
+      text?: string;
+      is_echo?: boolean;
+      attachments?: Array<{
+        type?: string;
+        payload?: {
+          reel_video_id?: string;
+          title?: string;
+          url?: string;
+        };
+      }>;
+    };
   }>;
 }
 
@@ -73,6 +86,52 @@ export interface WebhookPostbackEvent {
   senderIgsid: string;
   postbackPayload: string;
   postbackTitle: string;
+}
+
+export interface WebhookReelShareEvent {
+  instagramAccountId: string;
+  senderIgsid: string;
+  messageId: string;
+  /** Media id of the shared reel, when Meta provides one. */
+  reelId?: string;
+  reelUrl?: string;
+  reelTitle?: string;
+}
+
+/**
+ * Detects reels/posts that a user shared with the business account via DM.
+ * Echoes (messages sent by the business itself) are ignored.
+ */
+export function parseReelShareEvents(
+  payload: WebhookPayload
+): WebhookReelShareEvent[] {
+  const events: WebhookReelShareEvent[] = [];
+  if (payload.object !== "instagram") return events;
+
+  for (const entry of payload.entry ?? []) {
+    for (const msg of entry.messaging ?? []) {
+      const message = msg.message;
+      const senderIgsid = msg.sender?.id;
+      if (!entry.id || !senderIgsid || !message?.mid || message.is_echo) continue;
+      if (senderIgsid === entry.id) continue;
+
+      const attachment = message.attachments?.find(
+        (a) => a.type === "ig_reel" || a.type === "share"
+      );
+      if (!attachment) continue;
+
+      events.push({
+        instagramAccountId: entry.id,
+        senderIgsid,
+        messageId: message.mid,
+        reelId: attachment.payload?.reel_video_id,
+        reelUrl: attachment.payload?.url,
+        reelTitle: attachment.payload?.title,
+      });
+    }
+  }
+
+  return events;
 }
 
 export function parsePostbackEvents(

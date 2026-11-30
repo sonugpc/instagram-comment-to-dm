@@ -3,6 +3,32 @@
 import { useEffect, useState } from "react";
 import type { AccountOption } from "@/components/account-select";
 
+const CONNECT_MESSAGES: Record<string, string> = {
+  denied: "Instagram authorization was cancelled.",
+  invalid: "The connection link expired or was invalid. Please try again.",
+  forbidden: "Only workspace owners and admins can connect accounts.",
+  already_connected: "That Instagram account is already connected to another workspace.",
+  account_limit: "Your plan's Instagram account limit is reached. Upgrade to connect more.",
+  failed: "Could not connect Instagram. Please try again.",
+};
+
+type AccountHealth = { label: string; tone: "ok" | "warn" | "bad"; needsReconnect: boolean };
+
+function getAccountHealth(account: {
+  tokenExpiresAt: string | null;
+  webhookSubscribed: boolean;
+}): AccountHealth {
+  if (account.tokenExpiresAt) {
+    const msLeft = new Date(account.tokenExpiresAt).getTime() - Date.now();
+    if (msLeft <= 0) return { label: "Token expired — reconnect", tone: "bad", needsReconnect: true };
+    if (msLeft < 7 * 24 * 60 * 60 * 1000)
+      return { label: "Token expires soon", tone: "warn", needsReconnect: true };
+  }
+  if (!account.webhookSubscribed)
+    return { label: "Webhook pending — reconnect", tone: "warn", needsReconnect: true };
+  return { label: "Healthy", tone: "ok", needsReconnect: false };
+}
+
 const DEV_MODE = process.env.NEXT_PUBLIC_DEV_MODE === "true";
 
 interface SettingsData {
@@ -69,6 +95,7 @@ export default function SettingsPage() {
   const [devTokenError, setDevTokenError] = useState<string | null>(null);
   const [devTokenSuccess, setDevTokenSuccess] = useState<string | null>(null);
   const [showDevForm, setShowDevForm] = useState(false);
+  const [flash, setFlash] = useState<string | null>(null);
 
   useEffect(() => {
     Promise.all([
@@ -76,6 +103,8 @@ export default function SettingsPage() {
       fetch("/api/workspace/members").then((res) => res.json()),
     ])
       .then(([statsPayload, membersPayload]) => {
+        const reason = new URLSearchParams(window.location.search).get("instagram");
+        if (reason && CONNECT_MESSAGES[reason]) setFlash(CONNECT_MESSAGES[reason]);
         if (statsPayload.success) setData(statsPayload.data);
         if (membersPayload.success) setMembersData(membersPayload.data);
       })
@@ -197,6 +226,11 @@ export default function SettingsPage() {
     <div className="max-w-2xl mx-auto space-y-8 animate-fade-in">
       <section className="glass rounded-2xl p-6">
         <h2 className="text-base font-semibold mb-6">Instagram Connection</h2>
+        {flash && (
+          <div className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning">
+            {flash}
+          </div>
+        )}
 
         <div className="space-y-4">
           <div className="flex items-center justify-between py-3 border-b border-border">
@@ -235,34 +269,57 @@ export default function SettingsPage() {
                 Connect an Instagram professional account to launch campaigns.
               </p>
             )}
-            {accounts.map((account) => (
-              <div
-                key={account.id}
-                className="flex flex-col gap-3 rounded-xl border border-border bg-surface/70 p-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-foreground">
-                    @{account.username}
-                  </p>
-                  <p className="mt-1 text-xs text-muted">
-                    Token expires{" "}
-                    {account.tokenExpiresAt
-                      ? new Date(account.tokenExpiresAt).toLocaleDateString()
-                      : "not available"}{" "}
-                    · {account.webhookSubscribed ? "Webhook ready" : "Webhook pending"}
-                  </p>
-                </div>
-                <button
-                  onClick={() => disconnectInstagram(account.id)}
-                  disabled={busy === `disconnect:${account.id}`}
-                  className="inline-flex items-center justify-center rounded-xl border border-error/20 px-4 py-2 text-sm font-medium text-error transition-all hover:border-error/40 hover:bg-error/10 disabled:opacity-50"
+            {accounts.map((account) => {
+              const health = getAccountHealth(account);
+              const toneClass =
+                health.tone === "ok"
+                  ? "bg-success/10 text-success"
+                  : health.tone === "warn"
+                    ? "bg-warning/10 text-warning"
+                    : "bg-error/10 text-error";
+              return (
+                <div
+                  key={account.id}
+                  className="flex flex-col gap-3 rounded-xl border border-border bg-surface/70 p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  {busy === `disconnect:${account.id}`
-                    ? "Disconnecting..."
-                    : "Disconnect"}
-                </button>
-              </div>
-            ))}
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-semibold text-foreground">
+                        @{account.username}
+                      </p>
+                      <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${toneClass}`}>
+                        {health.label}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-muted">
+                      Token expires{" "}
+                      {account.tokenExpiresAt
+                        ? new Date(account.tokenExpiresAt).toLocaleDateString()
+                        : "not available"}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    {health.needsReconnect && (
+                      <a
+                        href="/api/instagram/connect"
+                        className="inline-flex items-center justify-center rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+                      >
+                        Reconnect
+                      </a>
+                    )}
+                    <button
+                      onClick={() => disconnectInstagram(account.id)}
+                      disabled={busy === `disconnect:${account.id}`}
+                      className="inline-flex items-center justify-center rounded-xl border border-error/20 px-4 py-2 text-sm font-medium text-error transition-all hover:border-error/40 hover:bg-error/10 disabled:opacity-50"
+                    >
+                      {busy === `disconnect:${account.id}`
+                        ? "Disconnecting..."
+                        : "Disconnect"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 

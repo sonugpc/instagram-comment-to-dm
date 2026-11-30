@@ -16,6 +16,10 @@ interface Campaign {
   goal: string | null;
   postId: string;
   postUrl: string | null;
+  triggerType?: "COMMENT" | "REEL_SHARE";
+  allPosts?: boolean;
+  matchAllComments?: boolean;
+  dmEnabled?: boolean;
   keywords: string[];
   dmMessage: string;
   isActive: boolean;
@@ -238,6 +242,26 @@ export default function CampaignsPage() {
 
                 {/* Keywords */}
                 <div className="flex flex-wrap gap-1.5 mb-3">
+                  {auto.triggerType === "REEL_SHARE" && (
+                    <span className="px-2 py-0.5 rounded-md bg-violet-500/10 text-violet-300 text-xs font-medium border border-violet-500/20">
+                      Reel shared in DM
+                    </span>
+                  )}
+                  {auto.allPosts && (
+                    <span className="px-2 py-0.5 rounded-md bg-surface-hover text-muted text-xs font-medium border border-border">
+                      All posts
+                    </span>
+                  )}
+                  {auto.matchAllComments && (
+                    <span className="px-2 py-0.5 rounded-md bg-accent/10 text-accent text-xs font-medium border border-accent/10">
+                      Any comment
+                    </span>
+                  )}
+                  {auto.dmEnabled === false && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 text-xs font-medium border border-amber-500/20">
+                      Reply only
+                    </span>
+                  )}
                   {auto.keywords.map((kw) => (
                     <span
                       key={kw}

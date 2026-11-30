@@ -19,6 +19,18 @@ import {
 } from "@/lib/tracking/message";
 import { emptyCard, type DmCard, type DmMessageType } from "@/lib/types/dm-message";
 
+function Toggle({ on, onClick }: { on: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative w-11 h-6 shrink-0 rounded-full transition-colors ${on ? "bg-accent" : "bg-zinc-700"}`}
+    >
+      <span className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-transform shadow-sm ${on ? "left-6" : "left-1"}`} />
+    </button>
+  );
+}
+
 export default function NewCampaignPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -52,6 +64,13 @@ export default function NewCampaignPage() {
   const [wholeWordMatch, setWholeWordMatch] = useState(true);
   const [isActive, setIsActive] = useState(true);
   const [allowRepeatDMs, setAllowRepeatDMs] = useState(false);
+
+  // Trigger + scope
+  const [triggerType, setTriggerType] = useState<"COMMENT" | "REEL_SHARE">("COMMENT");
+  const [allPosts, setAllPosts] = useState(false);
+  const [matchAllComments, setMatchAllComments] = useState(false);
+  const [dmEnabled, setDmEnabled] = useState(true);
+  const isReelTrigger = triggerType === "REEL_SHARE";
 
   // Comment reply (public)
   const [commentReplyEnabled, setCommentReplyEnabled] = useState(false);
@@ -113,8 +132,20 @@ export default function NewCampaignPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const previewMessage = getDmMessagePreview();
-    if (!name || !goal || !postId || keywords.length === 0 || !previewMessage) {
+    const needsKeywords = !isReelTrigger && !matchAllComments;
+    const sendsDm = isReelTrigger || dmEnabled;
+    if (
+      !name ||
+      !goal ||
+      (!allPosts && !postId) ||
+      (needsKeywords && keywords.length === 0) ||
+      (sendsDm && !previewMessage)
+    ) {
       setError("Please fill in all required fields");
+      return;
+    }
+    if (!sendsDm && (!commentReplyEnabled || commentReplies.length === 0)) {
+      setError("Add at least one public reply text for a reply-only campaign");
       return;
     }
 
@@ -129,17 +160,21 @@ export default function NewCampaignPage() {
           name,
           goal,
           instagramAccountId: selectedAccountId,
-          postId,
-          postUrl: postUrl ?? null,
-          keywords,
-          dmMessage: getDmMessagePreview(),
+          triggerType,
+          allPosts,
+          postId: allPosts ? undefined : postId,
+          postUrl: allPosts ? null : (postUrl ?? null),
+          matchAllComments: isReelTrigger ? false : matchAllComments,
+          dmEnabled: isReelTrigger ? true : dmEnabled,
+          keywords: isReelTrigger || matchAllComments ? [] : keywords,
+          dmMessage: dmEnabled || isReelTrigger ? getDmMessagePreview() : "",
           trackedDestinationUrl: trackedDestinationUrl || null,
           wholeWordMatch,
           isActive,
           allowRepeatDMs,
           // Comment reply
-          commentReplyEnabled,
-          commentReplies,
+          commentReplyEnabled: isReelTrigger ? false : commentReplyEnabled,
+          commentReplies: isReelTrigger ? [] : commentReplies,
           // Rich DM
           dmMessageType,
           dmMessagePayload: buildDmMessagePayload(),
@@ -225,6 +260,35 @@ export default function NewCampaignPage() {
           </select>
         </div>
 
+        {/* Trigger */}
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-foreground">
+            What starts this campaign? <span className="text-error">*</span>
+          </label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(
+              [
+                { id: "COMMENT", label: "Comment on a post or reel", desc: "Someone comments — reply publicly and/or send a DM." },
+                { id: "REEL_SHARE", label: "Reel shared in DM", desc: "Someone sends a reel or post to your inbox — the workflow starts and they get your DM." },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTriggerType(opt.id)}
+                className={`flex flex-col gap-1 rounded-xl border p-4 text-left transition-colors ${
+                  triggerType === opt.id
+                    ? "border-accent/60 bg-accent/10 text-foreground"
+                    : "border-border bg-surface text-muted hover:border-border-hover hover:text-foreground"
+                }`}
+              >
+                <span className="text-sm font-semibold">{opt.label}</span>
+                <span className="text-xs leading-5">{opt.desc}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Instagram Account */}
         <div className="space-y-2">
           <p className="block text-sm font-medium text-foreground">
@@ -248,11 +312,25 @@ export default function NewCampaignPage() {
         {/* Post Picker */}
         <div className="space-y-2">
           <label className="block text-sm font-medium text-foreground">
-            Campaign Post Or Reel <span className="text-error">*</span>
+            Scope <span className="text-error">*</span>
           </label>
           <p className="text-xs text-muted mb-3">
-            Choose which Instagram post or reel should trigger the campaign.
+            {isReelTrigger
+              ? "Optionally limit this to one specific reel; otherwise any shared reel or post starts the workflow."
+              : "Choose which Instagram post or reel should trigger the campaign."}
           </p>
+          <label className="mb-3 flex items-center gap-3 cursor-pointer">
+            <Toggle on={allPosts} onClick={() => setAllPosts(!allPosts)} />
+            <div>
+              <span className="text-sm font-medium text-foreground">
+                {isReelTrigger ? "Any shared reel or post" : "All posts & reels on this account"}
+              </span>
+              <p className="text-xs text-muted">
+                A campaign pinned to a specific post always takes priority over this one.
+              </p>
+            </div>
+          </label>
+          {!allPosts && (
           <div className="glass rounded-xl p-4">
             <PostPicker
               selectedPostId={postId}
@@ -263,20 +341,35 @@ export default function NewCampaignPage() {
               }}
             />
           </div>
+          )}
         </div>
 
         {/* Keywords */}
+        {!isReelTrigger && (
         <div className="space-y-2">
           <label className="block text-sm font-medium text-foreground">
-            Comment Keywords <span className="text-error">*</span>
+            Comment Keywords {!matchAllComments && <span className="text-error">*</span>}
           </label>
-          <p className="text-xs text-muted mb-1">
-            When someone comments any of these keywords, the campaign sends the private reply.
-          </p>
-          <KeywordInput keywords={keywords} onChange={setKeywords} />
+          <label className="mb-2 flex items-center gap-3 cursor-pointer">
+            <Toggle on={matchAllComments} onClick={() => setMatchAllComments(!matchAllComments)} />
+            <div>
+              <span className="text-sm font-medium text-foreground">Reply to any comment</span>
+              <p className="text-xs text-muted">Ignore keywords — every comment triggers this campaign.</p>
+            </div>
+          </label>
+          {!matchAllComments && (
+            <>
+              <p className="text-xs text-muted mb-1">
+                When someone comments any of these keywords, the campaign sends the private reply.
+              </p>
+              <KeywordInput keywords={keywords} onChange={setKeywords} />
+            </>
+          )}
         </div>
+        )}
 
         {/* Comment Reply (public) */}
+        {!isReelTrigger && (
         <div className="space-y-3">
           <label className="flex items-center gap-3 cursor-pointer">
             <button
@@ -337,9 +430,21 @@ export default function NewCampaignPage() {
               )}
             </div>
           )}
+          <label className="flex items-center gap-3 cursor-pointer">
+            <Toggle on={dmEnabled} onClick={() => setDmEnabled(!dmEnabled)} />
+            <div>
+              <span className="text-sm font-medium text-foreground">Also send a private DM</span>
+              <p className="text-xs text-muted">
+                {dmEnabled ? "Commenters also receive the DM below." : "Reply-only: only the public reply is posted. Needs a reply text above."}
+              </p>
+            </div>
+          </label>
         </div>
+        )}
 
         {/* Private Reply Message */}
+        {(dmEnabled || isReelTrigger) && (
+        <>
         <div className="space-y-2">
           <label className="block text-sm font-medium text-foreground">
             Private Reply Message <span className="text-error">*</span>
@@ -571,6 +676,9 @@ export default function NewCampaignPage() {
             </button>
           </div>
         </div>
+
+        </>
+        )}
 
         {/* Options */}
         <div className="space-y-4">

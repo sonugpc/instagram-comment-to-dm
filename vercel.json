@@ -1,8 +1,6 @@
 {
   "crons": [
-    {
-      "path": "/api/cron/refresh-tokens",
-      "schedule": "0 5 * * *"
-    }
+    { "path": "/api/cron/refresh-tokens", "schedule": "0 5 * * *" },
+    { "path": "/api/cron/cleanup", "schedule": "30 4 * * *" }
   ]
 }

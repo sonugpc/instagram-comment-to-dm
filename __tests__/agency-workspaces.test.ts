@@ -36,7 +36,7 @@ describe("agency workspace helpers", () => {
   });
 
   it("allows reconnecting an account already owned by the workspace", async () => {
-    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+    mockPrisma.instagramAccount.findFirst.mockResolvedValue({
       workspaceId: "workspace_123",
     });
 
@@ -52,7 +52,7 @@ describe("agency workspace helpers", () => {
   });
 
   it("blocks accounts already connected to another workspace", async () => {
-    mockPrisma.instagramAccount.findUnique.mockResolvedValue({
+    mockPrisma.instagramAccount.findFirst.mockResolvedValue({
       workspaceId: "workspace_other",
     });
 
@@ -71,7 +71,7 @@ describe("agency workspace helpers", () => {
   });
 
   it("blocks new account connections when the plan account limit is reached", async () => {
-    mockPrisma.instagramAccount.findUnique.mockResolvedValue(null);
+    mockPrisma.instagramAccount.findFirst.mockResolvedValue(null);
     mockPrisma.instagramAccount.count.mockResolvedValue(1);
 
     await expect(

@@ -408,6 +408,17 @@ export async function subscribeInstagramAccountToWebhooks(
   return handleResponse(response);
 }
 
+export async function unsubscribeInstagramAccountFromWebhooks(
+  instagramAccountId: string,
+  accessToken: string
+): Promise<void> {
+  const response = await fetch(
+    `${instagramGraphBase()}/${instagramAccountId}/subscribed_apps`,
+    { method: "DELETE", headers: { Authorization: `Bearer ${accessToken}` } }
+  );
+  await handleResponse(response);
+}
+
 export async function debugToken(inputToken: string, accessToken: string) {
   const url = new URL(`${facebookGraphBase()}/debug_token`);
   url.searchParams.set("input_token", inputToken);

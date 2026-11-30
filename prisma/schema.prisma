@@ -158,9 +158,19 @@ model Automation {
 
   name           String
   goal           String?
+  // postId holds a media id, or the sentinel "ALL" when allPosts is true.
   postId         String
   postUrl        String?
   keywords       String[]
+
+  // What starts the workflow: a comment on a post, or a reel/post shared with the account via DM.
+  triggerType     AutomationTrigger @default(COMMENT)
+  // Apply to every post/reel of the account instead of one specific media.
+  allPosts        Boolean @default(false)
+  // Ignore keywords and react to every comment (or every shared reel).
+  matchAllComments Boolean @default(false)
+  // false = only post the public comment reply, no DM.
+  dmEnabled       Boolean @default(true)
   dmMessage      String
   isActive       Boolean @default(true)
   wholeWordMatch Boolean @default(true)
@@ -203,6 +213,7 @@ model Automation {
   @@index([workspaceId])
   @@index([instagramAccountId])
   @@index([postId])
+  @@index([instagramAccountId, isActive, triggerType])
 }
 
 model DmLog {
@@ -291,6 +302,7 @@ model WebhookEvent {
 
   @@index([workspaceId])
   @@index([status])
+  @@index([createdAt])
 }
 
 model BillingEvent {
@@ -352,6 +364,11 @@ enum SubscriptionStatus {
   CANCELED
 }
 
+enum AutomationTrigger {
+  COMMENT
+  REEL_SHARE
+}
+
 enum DmMessageType {
   TEXT
   CARD
@@ -367,6 +384,7 @@ enum DmStatus {
   SKIPPED_RATE_LIMIT
   SKIPPED_PLAN_LIMIT
   SKIPPED_NO_MATCH
+  REPLIED_ONLY
 }
 
 enum WebhookStatus {

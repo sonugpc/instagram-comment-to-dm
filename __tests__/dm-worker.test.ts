@@ -16,11 +16,13 @@ const {
     },
     dmLog: {
       findUnique: vi.fn(),
+      findFirst: vi.fn(),
       upsert: vi.fn(),
       update: vi.fn(),
     },
     instagramAccount: {
       findUnique: vi.fn(),
+      updateMany: vi.fn(),
     },
     operationalEvent: {
       create: vi.fn(),
@@ -41,6 +43,8 @@ vi.mock("@/lib/db/client", () => ({
 
 vi.mock("@/lib/meta/client", () => ({
   sendPrivateReply: mockSendPrivateReply,
+  TokenExpiredError: class TokenExpiredError extends Error {},
+  PermissionError: class PermissionError extends Error {},
   MetaApiError: class MetaApiError extends Error {
     code: number;
     constructor(
@@ -119,6 +123,16 @@ const mockAutomation = {
     id: "workspace_123",
   },
   trackedLinks: [],
+  allPosts: false,
+  commentReplyEnabled: false,
+  commentReplies: [] as string[],
+  followCheckEnabled: false,
+  welcomeEnabled: false,
+  allowRepeatDMs: false,
+  dmMessageType: "TEXT",
+  dmMessagePayload: null,
+  matchAllComments: false,
+  dmEnabled: true,
 };
 
 const mockJobData = {
@@ -195,8 +209,9 @@ describe("DM Worker — Full Pipeline", () => {
 
     expect(mockPrisma.automation.findMany).toHaveBeenCalledWith({
       where: {
-        postId: "media_101",
+        triggerType: "COMMENT",
         isActive: true,
+        OR: [{ postId: "media_101" }, { allPosts: true }],
         instagramAccount: { instagramId: "ig_456" },
       },
       include: {

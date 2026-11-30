@@ -4,17 +4,16 @@ import {
   getRedisConnection,
   type ProcessCommentJob,
   type ProcessPostbackJob,
+  type ProcessReelShareJob,
 } from "./client";
 import { prisma } from "@/lib/db/client";
 import {
-  MetaApiError,
   sendPrivateReply,
   sendRichReply,
   sendGenericTemplate,
   sendDirectMessage,
   sendDirectRichMessage,
   replyToComment,
-  type GenericTemplateElement,
 } from "@/lib/meta/client";
 import { decryptToken } from "@/lib/meta/oauth";
 import { matchKeywords } from "@/lib/utils/keyword-matcher";
@@ -25,40 +24,17 @@ import {
 } from "@/lib/billing/usage";
 import { recordWorkerAlert } from "@/lib/ops/worker-health";
 import { renderMessageWithTracking } from "@/lib/tracking/message";
+import {
+  buildTemplateElements,
+  flagAccountIfTokenInvalid,
+  formatError,
+  pickRandom,
+  toJobError,
+  type CardPayload,
+} from "./helpers";
+import { processReelShare } from "./reel-share";
 
 const BACKOFF_DELAYS = [5 * 60 * 1000, 15 * 60 * 1000, 45 * 60 * 1000];
-
-type CardPayload = {
-  title: string;
-  subtitle?: string;
-  imageUrl?: string;
-  buttons?: Array<{ type: "web_url"; title: string; url: string }>;
-};
-
-function buildTemplateElements(
-  cards: CardPayload[],
-  commenterName: string | undefined,
-  trackedLinks: Array<{ slug: string; destinationUrl: string }>
-): GenericTemplateElement[] {
-  return cards.map((card) => ({
-    title: renderMessageWithTracking({ message: card.title, commenterName, trackedLinks }),
-    subtitle: card.subtitle
-      ? renderMessageWithTracking({ message: card.subtitle, commenterName, trackedLinks })
-      : undefined,
-    imageUrl: card.imageUrl,
-    buttons: card.buttons,
-  }));
-}
-
-function formatError(error: unknown): string {
-  if (error instanceof MetaApiError) {
-    return `Meta API Error ${error.code}: ${error.message}`;
-  }
-  if (error instanceof Error) {
-    return error.message;
-  }
-  return "Unknown error";
-}
 
 async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   const {
@@ -71,12 +47,13 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   } = job.data;
   const requeueAttempt = job.data.requeueAttempt ?? 0;
 
-  console.log(`[Worker] processComment start — jobId: ${job.id} | igAccountId: ${instagramAccountId} | mediaId: ${mediaId} | commentId: ${commentId} | text: "${commentText}" | from: ${commenterId} (${commenterName})`);
+  console.log(`[Worker] processComment start — jobId: ${job.id} | igAccountId: ${instagramAccountId} | mediaId: ${mediaId} | commentId: ${commentId} | from: ${commenterId}`);
 
-  const automations = await prisma.automation.findMany({
+  const candidates = await prisma.automation.findMany({
     where: {
-      postId: mediaId,
+      triggerType: "COMMENT",
       isActive: true,
+      OR: [{ postId: mediaId }, { allPosts: true }],
       instagramAccount: {
         instagramId: instagramAccountId,
       },
@@ -95,6 +72,10 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
     orderBy: { createdAt: "asc" },
   });
 
+  // Campaigns pinned to this exact post take priority over account-wide ones.
+  const hasSpecific = candidates.some((a) => !a.allPosts);
+  const automations = hasSpecific ? candidates.filter((a) => !a.allPosts) : candidates;
+
   console.log(`[Worker] Found ${automations.length} active automation(s) for mediaId: ${mediaId}`);
   if (automations.length === 0) {
     console.log(`[Worker] No automations matched — check postId matches mediaId, and campaign is active`);
@@ -103,14 +84,12 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
   for (const automation of automations) {
     console.log(`[Worker] Checking automation: "${automation.name}" (${automation.id}) | keywords: [${automation.keywords.join(", ")}] | wholeWord: ${automation.wholeWordMatch}`);
 
-    const matchResult = matchKeywords(
-      commentText,
-      automation.keywords,
-      automation.wholeWordMatch
-    );
+    const matchResult = automation.matchAllComments
+      ? { matched: true, matchedKeyword: null }
+      : matchKeywords(commentText, automation.keywords, automation.wholeWordMatch);
 
     if (!matchResult.matched) {
-      console.log(`[Worker] Keyword NOT matched for automation "${automation.name}" — comment: "${commentText}"`);
+      console.log(`[Worker] Keyword NOT matched for automation "${automation.name}"`);
       continue;
     }
     console.log(`[Worker] Keyword MATCHED: "${matchResult.matchedKeyword}" in automation "${automation.name}"`);
@@ -129,7 +108,8 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       existingLog?.status === "WELCOME_SENT" ||
       existingLog?.status === "SKIPPED_PLAN_LIMIT" ||
       existingLog?.status === "SKIPPED_RATE_LIMIT" ||
-      existingLog?.status === "SKIPPED_DEDUP"
+      existingLog?.status === "SKIPPED_DEDUP" ||
+      existingLog?.status === "REPLIED_ONLY"
     ) {
       console.log(`[Worker] Skipping — already processed with status: ${existingLog.status}`);
       continue;
@@ -251,6 +231,36 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       },
     });
 
+    // Reply-only campaigns: post the public reply and stop. No DM, no plan usage.
+    if (!automation.dmEnabled) {
+      if (automation.commentReplyEnabled && automation.commentReplies.length > 0) {
+        const rendered = pickRandom(automation.commentReplies).replace(
+          /\{username\}/gi,
+          commenterName ?? "there"
+        );
+        try {
+          await replyToComment(accessToken, commentId, rendered);
+          await prisma.dmLog.update({
+            where: { automationId_commentId: { automationId: automation.id, commentId } },
+            data: { status: "REPLIED_ONLY", dmSentAt: new Date(), errorMessage: null },
+          });
+        } catch (error) {
+          await flagAccountIfTokenInvalid(automation.instagramAccountId, error);
+          await prisma.dmLog.update({
+            where: { automationId_commentId: { automationId: automation.id, commentId } },
+            data: { status: "FAILED", attempts: job.attemptsMade + 1, errorMessage: formatError(error) },
+          });
+          throw toJobError(error);
+        }
+      } else {
+        await prisma.dmLog.update({
+          where: { automationId_commentId: { automationId: automation.id, commentId } },
+          data: { status: "SKIPPED_NO_MATCH", errorMessage: "Reply-only campaign has no reply texts" },
+        });
+      }
+      continue;
+    }
+
     const usage = await reserveWorkspaceDMSend(automation.workspaceId);
     console.log(`[Worker] Plan usage check — allowed: ${usage.allowed} | limit: ${usage.limit}`);
     if (!usage.allowed) {
@@ -294,7 +304,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           errorMessage: formatError(error),
         },
       });
-      throw error;
+      throw toJobError(error);
     }
 
     if (!rateLimit.allowed) {
@@ -354,9 +364,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
 
     // Public comment reply (randomly picked from pool)
     if (automation.commentReplyEnabled && automation.commentReplies.length > 0) {
-      const pick = automation.commentReplies[
-        Math.floor(Math.random() * automation.commentReplies.length)
-      ];
+      const pick = pickRandom(automation.commentReplies);
       const rendered = pick.replace(/\{username\}/gi, commenterName ?? "there");
       console.log(`[Worker] Sending public comment reply: "${rendered}"`);
       try {
@@ -408,7 +416,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           },
           data: { status: "FAILED", attempts: job.attemptsMade + 1, errorMessage: formatError(error) },
         });
-        throw error;
+        throw toJobError(error);
       }
       continue;
     }
@@ -451,7 +459,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           },
           data: { status: "FAILED", attempts: job.attemptsMade + 1, errorMessage: formatError(error) },
         });
-        throw error;
+        throw toJobError(error);
       }
       continue;
     }
@@ -483,7 +491,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           commenterName,
           trackedLinks: automation.trackedLinks,
         });
-        console.log(`[Worker] Sending TEXT private reply to commentId: ${commentId} | message: "${dmMessage}"`);
+        console.log(`[Worker] Sending TEXT private reply to commentId: ${commentId}`);
         await sendPrivateReply(
           accessToken,
           automation.instagramAccount.instagramId,
@@ -508,6 +516,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
       });
     } catch (error) {
       console.error(`[Worker] DM send FAILED:`, formatError(error));
+      await flagAccountIfTokenInvalid(automation.instagramAccountId, error);
       await releaseWorkspaceDMReservation(
         automation.workspaceId,
         usage.periodStart
@@ -526,7 +535,7 @@ async function processComment(job: Job<ProcessCommentJob>): Promise<void> {
           errorMessage: formatError(error),
         },
       });
-      throw error;
+      throw toJobError(error);
     }
   }
   console.log(`[Worker] processComment done — jobId: ${job.id}`);
@@ -620,7 +629,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         commenterName,
         trackedLinks: automation.trackedLinks,
       });
-      console.log(`[Worker] Postback TEXT DM: "${dmMessage}"`);
+      console.log(`[Worker] Postback TEXT DM`);
       await sendDirectMessage(accessToken, igAccountId, senderIgsid, dmMessage);
     }
 
@@ -635,6 +644,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
     }
   } catch (error) {
     console.error(`[Worker] Postback DM send FAILED:`, formatError(error));
+    await flagAccountIfTokenInvalid(automation.instagramAccountId, error);
     await releaseWorkspaceDMReservation(automation.workspaceId, usage.periodStart);
     if (pendingLog) {
       await prisma.dmLog.update({
@@ -646,7 +656,7 @@ async function processPostback(job: Job<ProcessPostbackJob>): Promise<void> {
         },
       });
     }
-    throw error;
+    throw toJobError(error);
   }
 }
 
@@ -697,6 +707,9 @@ async function recordWorkerFailure(
 async function dispatchJob(job: Job<any>): Promise<void> {
   if (job.name === "process-postback") {
     return processPostback(job as Job<ProcessPostbackJob>);
+  }
+  if (job.name === "process-reel-share") {
+    return processReelShare(job as Job<ProcessReelShareJob>);
   }
   return processComment(job as Job<ProcessCommentJob>);
 }
