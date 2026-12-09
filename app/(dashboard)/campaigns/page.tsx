@@ -427,6 +427,17 @@ export default function CampaignsPage() {
                   )}
                 </button>
 
+                {/* Fallback DM */}
+                <Link
+                  href={`/fallback?campaignId=${encodeURIComponent(auto.id)}`}
+                  title="Manual fallback DM for unhandled comments"
+                  className="p-2 rounded-lg text-zinc-500 hover:text-accent hover:bg-accent/10 transition-colors"
+                >
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 12 3.269 3.125A59.769 59.769 0 0 1 21.485 12 59.768 59.768 0 0 1 3.27 20.875L5.999 12Zm0 0h7.5" />
+                  </svg>
+                </Link>
+
                 {/* Edit */}
                 <Link
                   href={`/campaigns/${auto.id}/edit`}

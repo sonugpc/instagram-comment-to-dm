@@ -61,9 +61,9 @@ export interface InstagramUser {
 export interface InstagramComment {
   id: string;
   text: string;
-  from: {
-    id: string;
-    username: string;
+  from?: {
+    id?: string;
+    username?: string;
   };
   timestamp: string;
 }
@@ -298,13 +298,31 @@ export async function getMediaComments(
   accessToken: string,
   mediaId: string
 ): Promise<InstagramComment[]> {
+  const { comments } = await getMediaCommentsPaginated(accessToken, mediaId);
+  return comments;
+}
+
+export async function getMediaCommentsPaginated(
+  accessToken: string,
+  mediaId: string,
+  limit = 50,
+  after?: string
+): Promise<{ comments: InstagramComment[]; nextCursor?: string }> {
   const url = new URL(`${instagramGraphBase()}/${mediaId}/comments`);
   url.searchParams.set("fields", "id,text,from,timestamp");
+  url.searchParams.set("limit", limit.toString());
   url.searchParams.set("access_token", accessToken);
+  if (after) url.searchParams.set("after", after);
 
   const response = await fetch(url.toString());
-  const data = await handleResponse<{ data: InstagramComment[] }>(response);
-  return data.data;
+  const data = await handleResponse<{
+    data: InstagramComment[];
+    paging?: { cursors?: { after?: string }; next?: string };
+  }>(response);
+  return {
+    comments: data.data ?? [],
+    nextCursor: data.paging?.next ? data.paging.cursors?.after : undefined,
+  };
 }
 
 export async function getUserInfo(accessToken: string): Promise<InstagramUser> {

@@ -7,6 +7,7 @@
  */
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import AccountSelect, { type AccountOption } from "@/components/account-select";
 import StatCard from "@/components/stat-card";
 import StatusBadge from "@/components/status-badge";
@@ -83,15 +84,36 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-8">
-      {stats && stats.instagramAccounts.length > 1 && (
-        <div className="flex justify-end">
-          <AccountSelect
-            accounts={stats.instagramAccounts}
-            value={selectedAccountId}
-            onChange={handleAccountChange}
-          />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="glass rounded-2xl px-4 py-3 flex flex-1 items-center justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">
+              Missed comments? Manual Fallback DM
+            </p>
+            <p className="text-xs text-muted truncate">
+              Select a campaign ID to fetch unhandled post comments and trigger the DM flow or a custom message.
+            </p>
+          </div>
+          <Link
+            href="/fallback"
+            className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-accent/15 border border-accent/25 px-3.5 py-2 text-xs font-semibold text-accent hover:bg-accent/25 transition-colors"
+          >
+            Open Fallback
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+            </svg>
+          </Link>
         </div>
-      )}
+        {stats && stats.instagramAccounts.length > 1 && (
+          <div className="flex justify-end">
+            <AccountSelect
+              accounts={stats.instagramAccounts}
+              value={selectedAccountId}
+              onChange={handleAccountChange}
+            />
+          </div>
+        )}
+      </div>
 
       {/* Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4 stagger">
