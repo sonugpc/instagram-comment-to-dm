@@ -72,6 +72,7 @@ export interface InstagramMedia {
   id: string;
   caption?: string;
   media_type: string;
+  media_product_type?: string;
   media_url?: string;
   thumbnail_url?: string;
   timestamp: string;
@@ -322,7 +323,7 @@ export async function getMediaById(
   const url = new URL(`${instagramGraphBase()}/${mediaId}`);
   url.searchParams.set(
     "fields",
-    "id,caption,media_type,media_url,thumbnail_url,timestamp,permalink"
+    "id,caption,media_type,media_product_type,media_url,thumbnail_url,timestamp,permalink"
   );
   url.searchParams.set("access_token", accessToken);
   const response = await fetch(url.toString());
@@ -337,7 +338,7 @@ export async function getUserMedia(
   const url = new URL(`${instagramGraphBase()}/me/media`);
   url.searchParams.set(
     "fields",
-    "id,caption,media_type,media_url,thumbnail_url,timestamp,permalink"
+    "id,caption,media_type,media_product_type,media_url,thumbnail_url,timestamp,permalink"
   );
   url.searchParams.set("limit", limit.toString());
   url.searchParams.set("access_token", accessToken);
