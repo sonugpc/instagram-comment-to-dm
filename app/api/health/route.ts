@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
 import { getDMQueue, getRedisConnection } from "@/lib/queue/client";
+import { withTimeout } from "@/lib/ops/timeout";
 import { getWorkerHealth } from "@/lib/ops/worker-health";
 
 export const runtime = "nodejs";
+
+const HEALTH_CHECK_TIMEOUT_MS = 4000;
 
 type CheckStatus = "ok" | "error";
 
@@ -14,7 +17,11 @@ interface HealthCheck {
 
 async function checkDatabase(): Promise<HealthCheck> {
   try {
-    await prisma.$queryRaw`SELECT 1`;
+    await withTimeout(
+      prisma.$queryRaw`SELECT 1`,
+      HEALTH_CHECK_TIMEOUT_MS,
+      "Database check"
+    );
     return { status: "ok" };
   } catch (error) {
     return {
@@ -26,7 +33,11 @@ async function checkDatabase(): Promise<HealthCheck> {
 
 async function checkRedis(): Promise<HealthCheck> {
   try {
-    const pong = await getRedisConnection().ping();
+    const pong = await withTimeout(
+      getRedisConnection().ping(),
+      HEALTH_CHECK_TIMEOUT_MS,
+      "Redis check"
+    );
     return { status: pong === "PONG" ? "ok" : "error", detail: pong };
   } catch (error) {
     return {
@@ -38,11 +49,10 @@ async function checkRedis(): Promise<HealthCheck> {
 
 async function checkQueue(): Promise<HealthCheck & { counts?: unknown }> {
   try {
-    const counts = await getDMQueue().getJobCounts(
-      "waiting",
-      "active",
-      "delayed",
-      "failed"
+    const counts = await withTimeout(
+      getDMQueue().getJobCounts("waiting", "active", "delayed", "failed"),
+      HEALTH_CHECK_TIMEOUT_MS,
+      "Queue check"
     );
     return { status: "ok", counts };
   } catch (error) {
@@ -58,7 +68,11 @@ export async function GET() {
     checkDatabase(),
     checkRedis(),
     checkQueue(),
-    getWorkerHealth().catch((error) => ({
+    withTimeout(
+      getWorkerHealth(),
+      HEALTH_CHECK_TIMEOUT_MS,
+      "Worker health check"
+    ).catch((error) => ({
       healthy: false,
       heartbeat: null,
       ageMs: null,

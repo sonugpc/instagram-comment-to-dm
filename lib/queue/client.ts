@@ -11,10 +11,14 @@ let connection: Redis | null = null;
 
 export function getRedisConnection(): Redis {
   if (!connection) {
-    const url = process.env.REDIS_URL!;
+    const url = process.env.REDIS_URL;
+    if (!url) {
+      throw new Error("REDIS_URL environment variable is required");
+    }
     const isTls = url.startsWith("rediss://");
     connection = new Redis(url, {
       maxRetriesPerRequest: null, // Required by BullMQ
+      connectTimeout: 5000,
       ...(isTls && { tls: {} }),
     });
   }
