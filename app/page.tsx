@@ -85,7 +85,7 @@ const campaignCards = [
 ];
 
 const platformFeatures = [
-  "Email magic-link signup",
+  "Username & password login",
   "Workspace-based tenancy",
   "Agency multi-account support",
   "Stripe-backed plan limits",
@@ -102,7 +102,7 @@ const pricingTiers = [
     price: "$0",
     label: "Start testing",
     description: "For validating one keyword campaign.",
-    features: ["1 campaign", "100 DMs per month", "Email sign-in", "Basic DM logs"],
+    features: ["1 campaign", "100 DMs per month", "Username sign-in", "Basic DM logs"],
     cta: "Start free",
     featured: false,
   },
@@ -164,7 +164,7 @@ const faqs = [
   {
     question: "Can users sign up without Instagram first?",
     answer:
-      "Yes. Signup uses email magic links. Instagram is connected after the workspace exists, which is cleaner for a B2B SaaS flow.",
+      "Yes. You can create an account with a username, email, and password. Instagram is connected after the workspace exists, which is cleaner for a B2B SaaS flow.",
   },
   {
     question: "Is this ready for public launch?",

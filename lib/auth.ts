@@ -1,50 +1,84 @@
 import NextAuth, { type NextAuthConfig } from "next-auth";
-import Resend from "next-auth/providers/resend";
-import { PrismaAdapter } from "@auth/prisma-adapter";
+import Credentials from "next-auth/providers/credentials";
+import { z } from "zod";
 import { prisma } from "@/lib/db/client";
+import { normalizeUsername, verifyPassword } from "@/lib/password";
 import { ensureWorkspaceForUser, getPrimaryWorkspace } from "@/lib/workspace";
 
-type AdapterPrismaClient = Parameters<typeof PrismaAdapter>[0];
-
-const baseAdapter = PrismaAdapter(prisma as unknown as AdapterPrismaClient);
+const credentialsSchema = z.object({
+  username: z.string().trim().min(1),
+  password: z.string().min(1),
+});
 
 export const authConfig = {
-  adapter: {
-    ...baseAdapter,
-    // Prisma's `delete` throws P2025 if the record is missing; `deleteMany` is always safe.
-    deleteSession: async (sessionToken: string) => {
-      await (prisma as unknown as AdapterPrismaClient).session.deleteMany({
-        where: { sessionToken },
-      });
-    },
-  },
   providers: [
-    Resend({
-      apiKey: process.env.RESEND_API_KEY ?? "missing-resend-api-key",
-      from: process.env.EMAIL_FROM ?? "CampaignCue <login@example.com>",
+    Credentials({
+      name: "Username and Password",
+      credentials: {
+        username: { label: "Username", type: "text" },
+        password: { label: "Password", type: "password" },
+      },
+      async authorize(credentials) {
+        const parsed = credentialsSchema.safeParse(credentials);
+        if (!parsed.success) {
+          return null;
+        }
+
+        const identifier = normalizeUsername(parsed.data.username);
+        const user = await prisma.user.findFirst({
+          where: {
+            OR: [{ username: identifier }, { email: identifier }],
+          },
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            email: true,
+            passwordHash: true,
+          },
+        });
+
+        if (!user?.passwordHash) {
+          return null;
+        }
+
+        const valid = await verifyPassword(parsed.data.password, user.passwordHash);
+        if (!valid) {
+          return null;
+        }
+
+        return {
+          id: user.id,
+          name: user.name ?? user.username ?? user.email,
+          email: user.email,
+          username: user.username,
+        };
+      },
     }),
   ],
   callbacks: {
-    async session({ session, user }) {
-      if (session.user) {
-        session.user.id = user.id;
+    async jwt({ token, user }) {
+      if (user) {
+        token.id = user.id;
+        token.username =
+          (user as { username?: string | null }).username ?? null;
+      }
+      return token;
+    },
+    async session({ session, token }) {
+      if (session.user && token.id) {
+        session.user.id = String(token.id);
+        session.user.username =
+          (token.username as string | null | undefined) ?? null;
       }
       return session;
     },
   },
-  events: {
-    async createUser({ user }) {
-      if (user.id) {
-        await ensureWorkspaceForUser(user.id, user.email);
-      }
-    },
-  },
   pages: {
     signIn: "/login",
-    verifyRequest: "/login?checkEmail=1",
   },
   session: {
-    strategy: "database",
+    strategy: "jwt",
   },
   trustHost: true,
   secret: process.env.NEXTAUTH_SECRET,
