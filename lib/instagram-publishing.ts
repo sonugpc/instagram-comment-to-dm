@@ -24,6 +24,15 @@ const carouselRequest = z.union([
 const publishRequest = z.strictObject({ container: containerHandle });
 const graphId = z.string().regex(/^\d{1,32}$/);
 const containerLifetimeMs = 24 * 60 * 60 * 1000;
+const metaErrorHints: Record<number, string> = {
+  10: "Instagram denied access. Authorize publishing again on the same account and verify the app has instagram_business_content_publish.",
+  190: "Instagram rejected the access token. Authorize publishing again on the same account.",
+  200: "Instagram denied access. Authorize publishing again on the same account and verify the app has instagram_business_content_publish.",
+  352: "Instagram does not support this video format. Try an MP4 encoded with H.264.",
+  9004: "Instagram did not accept the media type. Check that the URL serves the actual photo or video, not a web page.",
+  9007: "Instagram could not find the prepared media. Check the existing container status before preparing it again.",
+  80002: "Instagram rate-limited this account. Wait before checking status or retrying.",
+};
 
 function reply(body: object, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -63,6 +72,7 @@ export async function handleInstagramPublishing(
   authorize: () => Promise<{ account: PublishingAccount; scope: string } | Response>,
   allowCarousel = false,
 ) {
+  let stage = "authorize request";
   try {
     const authorization = await authorize();
     if (authorization instanceof Response) return authorization;
@@ -102,6 +112,7 @@ export async function handleInstagramPublishing(
       if (container.expired) return reply({ error: "Publishing container expired" }, 410);
       const { id } = container;
 
+      stage = "check container status";
       const { status_code: status } = await requestPublishingGraph<{ status_code: string }>(
         accessToken,
         `${id}?fields=status_code`,
@@ -110,7 +121,9 @@ export async function handleInstagramPublishing(
       if (status !== "FINISHED") {
         return reply({ error: "Container is not publishable", status }, 409);
       }
+      stage = "look up Instagram account";
       const profile = await requestPublishingGraph<{ id: string }>(accessToken, "me?fields=id");
+      stage = "publish media";
       const result = await requestPublishingGraph<{ id: string }>(
         accessToken,
         `${graphId.parse(profile.id)}/media_publish`,
@@ -139,7 +152,9 @@ export async function handleInstagramPublishing(
     } else {
       return reply({ error: "Invalid publishing request" }, 400);
     }
+    stage = "look up Instagram account";
     const profile = await requestPublishingGraph<{ id: string }>(accessToken, "me?fields=id");
+    stage = "prepare media";
     const result = await requestPublishingGraph<{ id: string }>(
       accessToken,
       `${graphId.parse(profile.id)}/media`,
@@ -149,10 +164,16 @@ export async function handleInstagramPublishing(
     return reply({ container: `${payload}.${sign(payload)}` }, 202);
   } catch (error) {
     if (error instanceof MetaApiError) {
-      const message = error.code === 190
-        ? "Reconnect the configured Instagram account"
-        : "Meta rejected the publishing request; check the publishing permission and media requirements";
-      return reply({ error: message, metaCode: error.code, metaSubcode: error.subcode }, 502);
+      const hint = metaErrorHints[error.code] ?? (error.code === 100 ? "Instagram rejected a request parameter." : "");
+      const reference = error.fbTraceId && /^[\w-]{1,128}$/.test(error.fbTraceId) ? error.fbTraceId : undefined;
+      const code = error.subcode === undefined ? String(error.code) : `${error.code}/${error.subcode}`;
+      return reply({
+        error: `Failed to ${stage} (Meta ${code}).${hint ? ` ${hint}` : ""}`,
+        stage,
+        metaCode: error.code,
+        metaSubcode: error.subcode,
+        metaTraceId: reference,
+      }, 502);
     }
     return reply({ error: "Instagram publishing request could not be completed" }, 502);
   }

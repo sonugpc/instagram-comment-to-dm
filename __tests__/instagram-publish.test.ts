@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/instagram/publish/route";
 import { POST as DASHBOARD_POST } from "@/app/api/instagram/content/publish/route";
 import { hashPublishingToken } from "@/lib/instagram-publishing-token";
+import { MetaApiError } from "@/lib/meta/client";
 
 const { findUnique, findFirst, graph, context } = vi.hoisted(() => ({
   findUnique: vi.fn(), findFirst: vi.fn(), graph: vi.fn(), context: vi.fn(),
@@ -13,8 +14,8 @@ vi.mock("@/lib/workspace-access", () => ({
   getCurrentWorkspaceContext: context,
   canManageWorkspace: (role: string) => role === "OWNER" || role === "ADMIN",
 }));
-vi.mock("@/lib/meta/client", () => ({
-  MetaApiError: class extends Error {},
+vi.mock("@/lib/meta/client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/meta/client")>(),
   requestPublishingGraph: graph,
 }));
 vi.mock("@/lib/meta/oauth", () => ({ decryptToken: (token: string) => token }));
@@ -81,6 +82,20 @@ describe("Instagram publishing", () => {
     findUnique.mockResolvedValueOnce(null);
     expect((await post({ container })).status).toBe(401);
     expect(graph).not.toHaveBeenCalled();
+  });
+
+  it("returns the failed stage and Meta diagnostics without exposing the raw upstream message", async () => {
+    graph.mockResolvedValueOnce({ id: "123" });
+    graph.mockRejectedValueOnce(new MetaApiError(100, 2207008, "trace-123", "private media URL"));
+    const response = await post(reel);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: "Failed to prepare media (Meta 100/2207008). Instagram rejected a request parameter.",
+      stage: "prepare media",
+      metaCode: 100,
+      metaSubcode: 2207008,
+      metaTraceId: "trace-123",
+    });
   });
 
   it("allows an admin to prepare an ordered mixed carousel without a bot token", async () => {

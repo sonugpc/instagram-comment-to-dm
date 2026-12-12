@@ -46,7 +46,7 @@ Use a direct HTTPS URL Meta can fetch without credentials, up to 4,096 character
 | `401` | Missing, invalid, rotated, or revoked bot token. |
 | `409` | Meta token expired, or the container cannot be published in its current state. The latter also returns `status`. |
 | `410` | The container handle expired. |
-| `502` | Publishing request could not be completed. Meta rejections may include numeric `metaCode` and `metaSubcode`. Code `190` means the account needs to be reauthorized. |
+| `502` | Publishing request could not be completed. Meta rejections include the failed `stage` and `metaCode`, plus `metaSubcode` and `metaTraceId` when available. Code `190` means the account needs to be reauthorized. |
 
 Errors include an `error` string.
 

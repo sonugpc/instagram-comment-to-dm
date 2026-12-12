@@ -85,7 +85,7 @@ interface TokenResponse {
   expires_in?: number;
 }
 
-async function handleResponse<T>(response: Response): Promise<T> {
+async function handleResponse<T>(response: Response, preserveGraphError = false): Promise<T> {
   const data = await response.json();
 
   if (!response.ok || (data as GraphApiError).error) {
@@ -94,6 +94,8 @@ async function handleResponse<T>(response: Response): Promise<T> {
     const subcode = err?.error_subcode;
     const traceId = err?.fbtrace_id;
     const message = err?.message ?? "Unknown Meta API error";
+
+    if (preserveGraphError) throw new MetaApiError(code, subcode, traceId, message);
 
     switch (code) {
       case 190:
@@ -349,7 +351,7 @@ export async function requestPublishingGraph<T>(
     cache: "no-store",
     signal: AbortSignal.timeout(15_000),
   });
-  return handleResponse<T>(response);
+  return handleResponse<T>(response, true);
 }
 
 export async function getMediaById(

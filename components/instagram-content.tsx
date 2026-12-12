@@ -300,20 +300,20 @@ function Library({ account, stories }: { account: Account; stories: boolean }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const controller = new AbortController();
+    let stale = false;
     const params = new URLSearchParams({ instagramAccountId: account.id, limit: "24", collection: stories ? "stories" : "media" });
     if (page) params.set("cursor", page);
-    fetch(`/api/instagram/posts?${params}`, { signal: controller.signal })
+    fetch(`/api/instagram/posts?${params}`)
       .then((response) => response.json())
       .then((result) => {
-        if (controller.signal.aborted) return;
+        if (stale) return;
         if (!result.success) throw new Error(result.error);
         setItems((current) => page ? [...current, ...result.data.filter((item: InstagramMedia) => !current.some(({ id }) => id === item.id))] : result.data);
         setCursor(result.nextCursor);
       })
-      .catch((error) => { if (!controller.signal.aborted) setError(message(error)); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
+      .catch((error) => { if (!stale) setError(message(error)); })
+      .finally(() => { if (!stale) setLoading(false); });
+    return () => { stale = true; };
   }, [account.id, page, refresh, stories]);
 
   const visible = items.filter((item) =>
