@@ -66,6 +66,17 @@ export async function GET(request: NextRequest) {
     // ig_id is the classic Instagram Business Account ID used by webhooks (entry.id).
     // id is the app-scoped user ID returned by the new Business Login API — it differs.
     const instagramId = userInfo.ig_id ?? userInfo.id;
+    if (state.publishingAccountId) {
+      const account = await prisma.instagramAccount.findFirst({
+        where: {
+          id: state.publishingAccountId,
+          workspaceId: state.workspaceId,
+          instagramId: { in: [instagramId, userInfo.id] },
+        },
+        select: { id: true },
+      });
+      if (!account) return NextResponse.redirect(`${baseUrl}/settings?instagram=wrong_account`);
+    }
     const connection = await canConnectInstagramAccount({
       workspaceId: state.workspaceId,
       plan: membership.workspace.plan,
@@ -105,7 +116,11 @@ export async function GET(request: NextRequest) {
     const searchIds = [instagramId];
     if (userInfo.id !== instagramId) searchIds.push(userInfo.id);
     const existingAccount = await prisma.instagramAccount.findFirst({
-      where: { instagramId: { in: searchIds } },
+      where: {
+        workspaceId: state.workspaceId,
+        id: state.publishingAccountId,
+        instagramId: { in: searchIds },
+      },
       select: { id: true },
     });
 
@@ -121,11 +136,13 @@ export async function GET(request: NextRequest) {
 
     if (existingAccount) {
       await prisma.instagramAccount.update({
-        where: { id: existingAccount.id },
+        where: { id: existingAccount.id, workspaceId: state.workspaceId },
         data: accountData,
       });
-    } else {
+    } else if (!state.publishingAccountId) {
       await prisma.instagramAccount.create({ data: accountData });
+    } else {
+      return NextResponse.redirect(`${baseUrl}/settings?instagram=wrong_account`);
     }
 
     return NextResponse.redirect(`${baseUrl}/dashboard?connected=true`);

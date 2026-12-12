@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import type { AccountOption } from "@/components/account-select";
+import { InstagramPublishingToken } from "@/components/instagram-publishing-token";
 
 const CONNECT_MESSAGES: Record<string, string> = {
   denied: "Instagram authorization was cancelled.",
   invalid: "The connection link expired or was invalid. Please try again.",
   forbidden: "Only workspace owners and admins can connect accounts.",
   already_connected: "That Instagram account is already connected to another workspace.",
+  wrong_account: "Choose the same Instagram account when authorizing publishing.",
   account_limit: "Your plan's Instagram account limit is reached. Upgrade to connect more.",
   failed: "Could not connect Instagram. Please try again.",
 };
@@ -297,6 +299,7 @@ export default function SettingsPage() {
                         ? new Date(account.tokenExpiresAt).toLocaleDateString()
                         : "not available"}
                     </p>
+                    {canManageMembers && <InstagramPublishingToken accountId={account.id} />}
                   </div>
                   <div className="flex gap-2">
                     {health.needsReconnect && (

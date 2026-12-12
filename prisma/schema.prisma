@@ -164,8 +164,17 @@ model InstagramAccount {
   automations Automation[]
   dmLogs      DmLog[]
   linkClicks  LinkClick[]
+  publishingToken InstagramPublishingToken?
 
   @@index([workspaceId])
+}
+
+model InstagramPublishingToken {
+  instagramAccountId String @id
+  tokenHash          String @unique
+  encryptedToken     String
+
+  instagramAccount InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
 }
 
 model Automation {

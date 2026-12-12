@@ -43,7 +43,8 @@ export async function GET(request: NextRequest) {
       ? Math.min(Math.max(parsedLimit, 1), 50)
       : 25;
     const cursor = request.nextUrl.searchParams.get("cursor") ?? undefined;
-    const result = await getUserMedia(accessToken, limit, cursor);
+    const collection = request.nextUrl.searchParams.get("collection") === "stories" ? "stories" : "media";
+    const result = await getUserMedia(accessToken, limit, cursor, collection);
 
     return NextResponse.json({ success: true, data: result.posts, nextCursor: result.nextCursor });
   } catch (err) {

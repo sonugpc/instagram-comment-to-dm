@@ -17,6 +17,7 @@ const STATE_MAX_AGE_MS = 10 * 60 * 1000;
 interface OAuthStatePayload {
   workspaceId: string;
   userId?: string;
+  publishingAccountId?: string;
   ts: number;
 }
 
@@ -34,9 +35,13 @@ function signState(payload: string): string {
     .digest("base64url");
 }
 
-export function createOAuthState(workspaceId: string, userId?: string): string {
+export function createOAuthState(
+  workspaceId: string,
+  userId?: string,
+  publishingAccountId?: string,
+): string {
   const payload = base64UrlEncode(
-    JSON.stringify({ workspaceId, userId, ts: Date.now() } satisfies OAuthStatePayload)
+    JSON.stringify({ workspaceId, userId, publishingAccountId, ts: Date.now() } satisfies OAuthStatePayload)
   );
   return `${payload}.${signState(payload)}`;
 }
@@ -70,15 +75,26 @@ export function verifyOAuthState(state: string | null): OAuthStatePayload | null
   }
 }
 
-export function getAuthorizationUrl(redirectUri: string, state: string): string {
+export function getAuthorizationUrl(
+  redirectUri: string,
+  state: string,
+  includePublishing = false,
+): string {
+  const scopes = [
+    "instagram_business_basic",
+    "instagram_business_manage_messages",
+    "instagram_business_manage_comments",
+  ];
+  if (includePublishing) scopes.push("instagram_business_content_publish");
+
   const params = new URLSearchParams({
     client_id: requireEnv("INSTAGRAM_APP_ID"),
     redirect_uri: redirectUri,
-    scope:
-      "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments",
+    scope: scopes.join(","),
     response_type: "code",
     state,
   });
+  if (includePublishing) params.set("force_reauth", "true");
 
   return `${INSTAGRAM_OAUTH_URL}?${params.toString()}`;
 }

@@ -334,6 +334,24 @@ export async function getUserInfo(accessToken: string): Promise<InstagramUser> {
   return handleResponse<InstagramUser>(response);
 }
 
+export async function requestPublishingGraph<T>(
+  accessToken: string,
+  path: string,
+  fields?: Record<string, string | boolean>,
+): Promise<T> {
+  const response = await fetch(`${instagramGraphBase()}/${path}`, {
+    method: fields ? "POST" : "GET",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(fields && { "Content-Type": "application/json" }),
+    },
+    body: fields ? JSON.stringify(fields) : undefined,
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+  return handleResponse<T>(response);
+}
+
 export async function getMediaById(
   accessToken: string,
   mediaId: string
@@ -351,9 +369,10 @@ export async function getMediaById(
 export async function getUserMedia(
   accessToken: string,
   limit = 25,
-  after?: string
+  after?: string,
+  collection: "media" | "stories" = "media",
 ): Promise<{ posts: InstagramMedia[]; nextCursor?: string }> {
-  const url = new URL(`${instagramGraphBase()}/me/media`);
+  const url = new URL(`${instagramGraphBase()}/me/${collection}`);
   url.searchParams.set(
     "fields",
     "id,caption,media_type,media_product_type,media_url,thumbnail_url,timestamp,permalink"
@@ -362,7 +381,7 @@ export async function getUserMedia(
   url.searchParams.set("access_token", accessToken);
   if (after) url.searchParams.set("after", after);
 
-  const response = await fetch(url.toString());
+  const response = await fetch(url.toString(), { signal: AbortSignal.timeout(15_000) });
   const data = await handleResponse<{
     data: InstagramMedia[];
     paging?: { cursors?: { after?: string }; next?: string };

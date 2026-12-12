@@ -151,6 +151,10 @@ npm run worker
 
 For production deployment, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
+## Instagram publishing bot API
+
+See the [Instagram publishing API specification](docs/instagram-publishing-api.md) for setup, authentication, request examples, and error responses.
+
 ## Roadmap
 
 The public launch roadmap is tracked in GitHub issues:

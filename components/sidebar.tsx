@@ -20,6 +20,17 @@ const navItems = [
     ),
   },
   {
+    label: "Content",
+    href: "/content",
+    icon: (
+      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <circle cx="9" cy="9" r="1.5" />
+        <path strokeLinecap="round" strokeLinejoin="round" d="m4 17 5-4 3 2 4-5 5 5" />
+      </svg>
+    ),
+  },
+  {
     label: "Campaigns",
     href: "/campaigns",
     icon: (
