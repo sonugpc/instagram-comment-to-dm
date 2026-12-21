@@ -38,7 +38,7 @@ Most tools in this market are broad chatbot platforms. CampaignCue is intentiona
 - Tracked redirect links with click, CTR, and keyword analytics.
 - Shareable read-only client report pages.
 - Agency-ready multi-account workspaces with member roles and invite links.
-- Production deployment docs for AWS Amplify, Vercel, and Postgres (see [docs/redis-removal-tradeoffs.md](docs/redis-removal-tradeoffs.md) for queue trade-offs).
+- Production deployment docs for Vercel and Postgres (see [docs/redis-removal-tradeoffs.md](docs/redis-removal-tradeoffs.md) for queue trade-offs).
 
 ## Demo
 
@@ -81,7 +81,7 @@ The core remains public so builders can self-host, audit, fork, and contribute.
 
 ### Requirements
 
-- Node.js 24+ (for AWS Amplify) or Node.js 20+
+- Node.js 20+
 - PostgreSQL
 - Meta Developer App
 - Instagram Business or Creator account

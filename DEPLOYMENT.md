@@ -1,11 +1,11 @@
 # CampaignCue Production Deployment
 
-This app runs as a single Next.js service backed by PostgreSQL (Neon or AWS/RDS).  
-Redis and the separate BullMQ worker have been removed for single-account simplicity — see [docs/redis-removal-tradeoffs.md](docs/redis-removal-tradeoffs.md) for details and future scale-up options.
+This app runs as a single Next.js service on **Vercel** backed by **PostgreSQL** (e.g., Neon).  
+Redis and the separate BullMQ worker have been removed — incoming webhooks are processed via Next.js `after()`. See [docs/redis-removal-tradeoffs.md](docs/redis-removal-tradeoffs.md) for trade-offs and future scale-up options.
 
 ## Required Environment Variables
 
-Copy `.env.example` and set every value in your hosting environment:
+Copy `.env.example` and set every value in Vercel:
 
 - `DATABASE_URL`
 - `NEXTAUTH_URL`
@@ -40,17 +40,13 @@ npm run db:generate
 npm run db:migrate
 ```
 
-## AWS Amplify (Gen 3 CLI)
+## Vercel Web/API
 
-Prerequisites:
-- Node.js 24+
-- AWS CLI v2 (`aws amplifygen3 help`)
-- Authenticated session (`aws login`)
-
-Deploy steps:
-1. `aws amplifygen3 create --name campaigncue`
-2. Set environment variables with `aws amplifygen3 var set KEY VALUE`
-3. `aws amplifygen3 deploy` (preview) or `aws amplifygen3 deploy --env production`
+1. Create or update your Vercel project from this repository.
+2. Ensure all environment variables above are set (and remove `REDIS_URL` if previously configured).
+3. Set the production domain as `NEXTAUTH_URL`.
+4. Deploy.
+5. Vercel Cron automatically calls `/api/cron/refresh-tokens` and `/api/cron/cleanup` daily using `vercel.json`.
 
 ## Stripe
 
