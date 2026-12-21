@@ -1,6 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db/client";
-import { getDMQueue } from "@/lib/queue/client";
+import {
+  processCommentEvent,
+  processPostbackEvent,
+  processReelShareEvent,
+  recordProcessingFailure,
+} from "@/lib/dm/processor";
 import {
   parseCommentEvents,
   parsePostbackEvents,
@@ -12,8 +17,7 @@ import { Prisma } from "@/app/generated/prisma/client";
 
 const log = createLogger("webhook");
 
-// Keep retries bounded: duplicates are collapsed by deterministic job ids.
-const JOB_OPTIONS = { attempts: 3 } as const;
+export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -85,7 +89,7 @@ export async function POST(request: NextRequest) {
       reelShares: reelEvents.length,
     });
 
-    const queue = getDMQueue();
+    const deferredTasks: Array<() => Promise<void>> = [];
     let workspaceId: string | null = null;
 
     for (const event of commentEvents) {
@@ -101,18 +105,31 @@ export async function POST(request: NextRequest) {
       }
       workspaceId = account.workspaceId;
 
-      await queue.add(
-        "process-comment",
-        {
-          instagramAccountId: event.instagramAccountId,
-          commentId: event.commentId,
-          commentText: event.commentText,
-          commenterId: event.commenterId,
-          commenterName: event.commenterName,
-          mediaId: event.mediaId,
-        },
-        { jobId: `comment:${event.instagramAccountId}:${event.commentId}`, ...JOB_OPTIONS }
-      );
+      deferredTasks.push(async () => {
+        try {
+          await processCommentEvent({
+            instagramAccountId: event.instagramAccountId,
+            commentId: event.commentId,
+            commentText: event.commentText,
+            commenterId: event.commenterId,
+            commenterName: event.commenterName,
+            mediaId: event.mediaId,
+          });
+        } catch (err) {
+          log.error("comment processing failed", {
+            commentId: event.commentId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await recordProcessingFailure(
+            {
+              kind: "comment",
+              instagramAccountId: event.instagramAccountId,
+              referenceId: event.commentId,
+            },
+            err
+          );
+        }
+      });
     }
 
     for (const event of reelEvents) {
@@ -123,19 +140,31 @@ export async function POST(request: NextRequest) {
       if (!account) continue;
       workspaceId = account.workspaceId;
 
-      await queue.add(
-        "process-reel-share",
-        {
-          instagramAccountId: event.instagramAccountId,
-          senderIgsid: event.senderIgsid,
-          messageId: event.messageId,
-          reelId: event.reelId,
-          reelUrl: event.reelUrl,
-          reelTitle: event.reelTitle,
-        },
-        // No ":" in custom ids — BullMQ reserves that as a separator.
-        { jobId: `reel_${event.instagramAccountId}_${event.messageId}`, ...JOB_OPTIONS }
-      );
+      deferredTasks.push(async () => {
+        try {
+          await processReelShareEvent({
+            instagramAccountId: event.instagramAccountId,
+            senderIgsid: event.senderIgsid,
+            messageId: event.messageId,
+            reelId: event.reelId,
+            reelUrl: event.reelUrl,
+            reelTitle: event.reelTitle,
+          });
+        } catch (err) {
+          log.error("reel share processing failed", {
+            messageId: event.messageId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await recordProcessingFailure(
+            {
+              kind: "reel_share",
+              instagramAccountId: event.instagramAccountId,
+              referenceId: event.messageId,
+            },
+            err
+          );
+        }
+      });
     }
 
     for (const event of postbackEvents) {
@@ -148,19 +177,39 @@ export async function POST(request: NextRequest) {
       const colonIdx = rest.indexOf(":");
       const automationId = colonIdx === -1 ? rest : rest.slice(0, colonIdx);
       const commentId = colonIdx === -1 ? undefined : rest.slice(colonIdx + 1);
-      await queue.add(
-        "process-postback",
-        {
-          instagramAccountId: event.instagramAccountId,
-          senderIgsid: event.senderIgsid,
-          automationId,
-          commentId,
-        },
-        {
-          jobId: `postback_${event.instagramAccountId}_${event.senderIgsid}_${automationId}_${commentId ?? "x"}`,
-          ...JOB_OPTIONS,
+
+      deferredTasks.push(async () => {
+        try {
+          await processPostbackEvent({
+            instagramAccountId: event.instagramAccountId,
+            senderIgsid: event.senderIgsid,
+            automationId,
+            commentId,
+          });
+        } catch (err) {
+          log.error("postback processing failed", {
+            automationId,
+            commentId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          await recordProcessingFailure(
+            {
+              kind: "postback",
+              instagramAccountId: event.instagramAccountId,
+              referenceId: commentId ?? automationId,
+            },
+            err
+          );
         }
-      );
+      });
+    }
+
+    if (deferredTasks.length > 0) {
+      after(async () => {
+        for (const task of deferredTasks) {
+          await task();
+        }
+      });
     }
 
     await prisma.webhookEvent.update({

@@ -6,7 +6,6 @@ const {
   mockDecryptToken,
   mockMatchKeywords,
   mockReserveDMSlot,
-  mockQueueAdd,
   mockReserveWorkspaceDMSend,
   mockReleaseWorkspaceDMReservation,
 } = vi.hoisted(() => ({
@@ -32,7 +31,6 @@ const {
   mockDecryptToken: vi.fn(),
   mockMatchKeywords: vi.fn(),
   mockReserveDMSlot: vi.fn(),
-  mockQueueAdd: vi.fn(),
   mockReserveWorkspaceDMSend: vi.fn(),
   mockReleaseWorkspaceDMReservation: vi.fn(),
 }));
@@ -43,6 +41,8 @@ vi.mock("@/lib/db/client", () => ({
 
 vi.mock("@/lib/meta/client", () => ({
   sendPrivateReply: mockSendPrivateReply,
+  sendDirectMessage: vi.fn(),
+  sendDirectRichMessage: vi.fn(),
   TokenExpiredError: class TokenExpiredError extends Error {},
   PermissionError: class PermissionError extends Error {},
   MetaApiError: class MetaApiError extends Error {
@@ -77,31 +77,7 @@ vi.mock("@/lib/billing/usage", () => ({
   releaseWorkspaceDMReservation: mockReleaseWorkspaceDMReservation,
 }));
 
-vi.mock("@/lib/ops/worker-health", () => ({
-  recordWorkerAlert: vi.fn(),
-}));
-
-vi.mock("@/lib/queue/client", () => ({
-  getDMQueue: () => ({
-    add: mockQueueAdd,
-  }),
-  getRedisConnection: vi.fn(),
-}));
-
-vi.mock("bullmq", () => {
-  function MockWorker(_name: string, processor: unknown) {
-    (global as Record<string, unknown>).__dmWorkerProcessor = processor;
-    return {
-      on: vi.fn(),
-      close: vi.fn(),
-    };
-  }
-  return {
-    Worker: MockWorker,
-  };
-});
-
-import { createDMWorker } from "../lib/queue/dm-worker";
+import { processCommentEvent } from "../lib/dm/processor";
 
 const usagePeriodStart = new Date("2026-05-01T00:00:00.000Z");
 
@@ -135,7 +111,7 @@ const mockAutomation = {
   dmEnabled: true,
 };
 
-const mockJobData = {
+const mockEventData = {
   instagramAccountId: "ig_456",
   commentId: "comment_555",
   commentText: "I want the LINK!",
@@ -143,27 +119,6 @@ const mockJobData = {
   commenterName: "commenter_user",
   mediaId: "media_101",
 };
-
-function getProcessor(): (job: {
-  data: typeof mockJobData;
-  id: string;
-  attemptsMade: number;
-}) => Promise<void> {
-  createDMWorker();
-  return (global as Record<string, unknown>).__dmWorkerProcessor as (job: {
-    data: typeof mockJobData;
-    id: string;
-    attemptsMade: number;
-  }) => Promise<void>;
-}
-
-function createMockJob(data = mockJobData) {
-  return {
-    data,
-    id: "job_001",
-    attemptsMade: 0,
-  };
-}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -201,11 +156,9 @@ beforeEach(() => {
   });
 });
 
-describe("DM Worker — Full Pipeline", () => {
+describe("DM Processor — Full Pipeline", () => {
   it("should send a private reply for a matching comment", async () => {
-    const processor = getProcessor();
-
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockPrisma.automation.findMany).toHaveBeenCalledWith({
       where: {
@@ -233,7 +186,7 @@ describe("DM Worker — Full Pipeline", () => {
       true
     );
     expect(mockReserveWorkspaceDMSend).toHaveBeenCalledWith("workspace_123");
-    expect(mockReserveDMSlot).toHaveBeenCalledWith("ig_456", 0);
+    expect(mockReserveDMSlot).toHaveBeenCalledWith("ig_456");
     expect(mockDecryptToken).toHaveBeenCalledWith("encrypted_token_abc");
     expect(mockSendPrivateReply).toHaveBeenCalledWith(
       "decrypted_token",
@@ -255,9 +208,8 @@ describe("DM Worker — Full Pipeline", () => {
 
   it("should skip when no automations match the media", async () => {
     mockPrisma.automation.findMany.mockResolvedValue([]);
-    const processor = getProcessor();
 
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
     expect(mockPrisma.dmLog.upsert).not.toHaveBeenCalled();
@@ -265,9 +217,8 @@ describe("DM Worker — Full Pipeline", () => {
 
   it("should skip when keywords do not match", async () => {
     mockMatchKeywords.mockReturnValue({ matched: false, matchedKeyword: null });
-    const processor = getProcessor();
 
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
     expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
@@ -278,9 +229,8 @@ describe("DM Worker — Full Pipeline", () => {
       id: "existing_log",
       status: "SENT",
     });
-    const processor = getProcessor();
 
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
     expect(mockReserveWorkspaceDMSend).not.toHaveBeenCalled();
@@ -295,8 +245,7 @@ describe("DM Worker — Full Pipeline", () => {
       periodStart: usagePeriodStart,
     });
 
-    const processor = getProcessor();
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockReserveDMSlot).not.toHaveBeenCalled();
     expect(mockSendPrivateReply).not.toHaveBeenCalled();
@@ -307,39 +256,7 @@ describe("DM Worker — Full Pipeline", () => {
     );
   });
 
-  it("should requeue and release monthly usage when rate limited", async () => {
-    mockReserveDMSlot.mockResolvedValue({
-      allowed: false,
-      currentCount: 190,
-      remainingDMs: 0,
-      shouldRequeue: true,
-      requeueDelayMs: 1800000,
-      shouldSkip: false,
-      reserved: false,
-    });
-
-    const processor = getProcessor();
-    await processor(createMockJob());
-
-    expect(mockReleaseWorkspaceDMReservation).toHaveBeenCalledWith(
-      "workspace_123",
-      usagePeriodStart
-    );
-    expect(mockSendPrivateReply).not.toHaveBeenCalled();
-    expect(mockQueueAdd).toHaveBeenCalledWith(
-      "process-comment",
-      expect.objectContaining({
-        commentId: "comment_555",
-        requeueAttempt: 1,
-      }),
-      expect.objectContaining({
-        delay: 1800000,
-        jobId: "comment:ig_456:comment_555:retry:1",
-      })
-    );
-  });
-
-  it("should skip with SKIPPED_RATE_LIMIT after max requeue attempts", async () => {
+  it("should skip with SKIPPED_RATE_LIMIT when hourly rate limit is reached", async () => {
     mockReserveDMSlot.mockResolvedValue({
       allowed: false,
       currentCount: 190,
@@ -350,8 +267,7 @@ describe("DM Worker — Full Pipeline", () => {
       reserved: false,
     });
 
-    const processor = getProcessor();
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockReleaseWorkspaceDMReservation).toHaveBeenCalledWith(
       "workspace_123",
@@ -369,9 +285,7 @@ describe("DM Worker — Full Pipeline", () => {
     const error = new Error("API Error");
     mockSendPrivateReply.mockRejectedValue(error);
 
-    const processor = getProcessor();
-
-    await expect(processor(createMockJob())).rejects.toThrow("API Error");
+    await expect(processCommentEvent(mockEventData)).rejects.toThrow("API Error");
     expect(mockReleaseWorkspaceDMReservation).toHaveBeenCalledWith(
       "workspace_123",
       usagePeriodStart
@@ -401,8 +315,7 @@ describe("DM Worker — Full Pipeline", () => {
       },
     ]);
 
-    const processor = getProcessor();
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockPrisma.dmLog.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -417,16 +330,15 @@ describe("DM Worker — Full Pipeline", () => {
   });
 
   it("should use 'there' when commenter name is not available", async () => {
-    const processor = getProcessor();
-    const jobDataWithoutName = {
-      instagramAccountId: mockJobData.instagramAccountId,
-      commentId: mockJobData.commentId,
-      commentText: mockJobData.commentText,
-      commenterId: mockJobData.commenterId,
-      mediaId: mockJobData.mediaId,
+    const eventWithoutName = {
+      instagramAccountId: mockEventData.instagramAccountId,
+      commentId: mockEventData.commentId,
+      commentText: mockEventData.commentText,
+      commenterId: mockEventData.commenterId,
+      mediaId: mockEventData.mediaId,
     };
 
-    await processor(createMockJob(jobDataWithoutName as typeof mockJobData));
+    await processCommentEvent(eventWithoutName);
 
     expect(mockSendPrivateReply).toHaveBeenCalledWith(
       "decrypted_token",
@@ -450,8 +362,7 @@ describe("DM Worker — Full Pipeline", () => {
       },
     ]);
 
-    const processor = getProcessor();
-    await processor(createMockJob());
+    await processCommentEvent(mockEventData);
 
     expect(mockSendPrivateReply).toHaveBeenCalledWith(
       "decrypted_token",

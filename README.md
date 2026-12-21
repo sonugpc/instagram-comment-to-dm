@@ -14,7 +14,7 @@ Instagram comment-to-DM is one of the clearest social-commerce loops:
 Customer comments "LINK" on a post or reel
 Meta sends a webhook
 CampaignCue matches the keyword
-The worker sends a private reply using the comment ID
+The app processes incoming Meta webhooks asynchronously via Next.js `after()` and sends private replies using the comment ID
 The business gets a warm conversation
 ```
 
@@ -26,9 +26,9 @@ Most tools in this market are broad chatbot platforms. CampaignCue is intentiona
 - Instagram professional account connection as an integration.
 - Keyword campaigns for posts and reels.
 - Meta webhook verification and event storage.
-- BullMQ worker for private reply delivery.
+- In-process webhook background delivery via Next.js `after()` (no Redis/worker required).
 - Idempotent DM logs per campaign/comment.
-- Atomic monthly usage reservations and Redis-backed hourly DM reservations.
+- Atomic monthly usage reservations and Postgres-backed hourly DM rate limiting.
 - Stripe Checkout, Customer Portal, and subscription webhooks.
 - Plan limits for campaigns and monthly DMs.
 - Vercel cron for token refresh and usage maintenance.
@@ -38,7 +38,7 @@ Most tools in this market are broad chatbot platforms. CampaignCue is intentiona
 - Tracked redirect links with click, CTR, and keyword analytics.
 - Shareable read-only client report pages.
 - Agency-ready multi-account workspaces with member roles and invite links.
-- Production deployment docs for Vercel, Railway, Postgres, and Redis.
+- Production deployment docs for AWS Amplify, Vercel, and Postgres (see [docs/redis-removal-tradeoffs.md](docs/redis-removal-tradeoffs.md) for queue trade-offs).
 
 ## Demo
 
@@ -81,9 +81,8 @@ The core remains public so builders can self-host, audit, fork, and contribute.
 
 ### Requirements
 
-- Node.js 20+
+- Node.js 24+ (for AWS Amplify) or Node.js 20+
 - PostgreSQL
-- Redis
 - Meta Developer App
 - Instagram Business or Creator account
 - Resend account for magic-link email
@@ -112,7 +111,6 @@ cp .env.example .env
 Fill in all required values:
 
 - `DATABASE_URL`
-- `REDIS_URL`
 - `NEXTAUTH_URL`
 - `NEXTAUTH_SECRET`
 - `CRON_SECRET`
@@ -142,11 +140,10 @@ npm run db:generate
 npm run db:migrate
 ```
 
-### Run Web And Worker
+### Run Locally
 
 ```bash
 npm run dev
-npm run worker
 ```
 
 For production deployment, see [DEPLOYMENT.md](DEPLOYMENT.md).

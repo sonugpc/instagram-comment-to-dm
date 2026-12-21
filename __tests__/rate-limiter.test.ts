@@ -1,30 +1,22 @@
 /**
  * Rate Limiter — Unit Tests
  *
- * Tests the 190 DMs/hour cap enforcement using mocked Redis.
+ * Tests the 190 DMs/hour cap enforcement using Postgres DmLog counts.
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockGet, mockEval, mockDel } = vi.hoisted(() => ({
-  mockGet: vi.fn(),
-  mockEval: vi.fn(),
-  mockDel: vi.fn(),
+const { mockCount } = vi.hoisted(() => ({
+  mockCount: vi.fn(),
 }));
 
-vi.mock("ioredis", () => {
-  const MockRedis = vi.fn().mockImplementation(function (
-    this: Record<string, unknown>
-  ) {
-    this.get = mockGet;
-    this.eval = mockEval;
-    this.del = mockDel;
-    return this;
-  });
-  return { default: MockRedis };
-});
-
-vi.stubEnv("REDIS_URL", "redis://localhost:6379");
+vi.mock("@/lib/db/client", () => ({
+  prisma: {
+    dmLog: {
+      count: mockCount,
+    },
+  },
+}));
 
 import {
   checkRateLimit,
@@ -39,7 +31,7 @@ beforeEach(() => {
 
 describe("checkRateLimit", () => {
   it("should allow when count is below limit", async () => {
-    mockGet.mockResolvedValue("50");
+    mockCount.mockResolvedValue(50);
 
     const result = await checkRateLimit("account_123");
 
@@ -52,7 +44,7 @@ describe("checkRateLimit", () => {
   });
 
   it("should allow when no previous count exists", async () => {
-    mockGet.mockResolvedValue(null);
+    mockCount.mockResolvedValue(0);
 
     const result = await checkRateLimit("account_123");
 
@@ -61,20 +53,10 @@ describe("checkRateLimit", () => {
     expect(result.remainingDMs).toBe(RATE_LIMIT_MAX);
   });
 
-  it("should deny when count reaches the limit", async () => {
-    mockGet.mockResolvedValue("190");
+  it("should skip when count reaches the limit", async () => {
+    mockCount.mockResolvedValue(190);
 
     const result = await checkRateLimit("account_123");
-
-    expect(result.allowed).toBe(false);
-    expect(result.shouldRequeue).toBe(true);
-    expect(result.shouldSkip).toBe(false);
-  });
-
-  it("should skip after max requeue attempts", async () => {
-    mockGet.mockResolvedValue("190");
-
-    const result = await checkRateLimit("account_123", 3);
 
     expect(result.allowed).toBe(false);
     expect(result.shouldRequeue).toBe(false);
@@ -83,17 +65,20 @@ describe("checkRateLimit", () => {
 });
 
 describe("reserveDMSlot", () => {
-  it("should atomically reserve a slot when below the hourly cap", async () => {
-    mockEval.mockResolvedValue([1, 51, 139]);
+  it("should reserve a slot when below the hourly cap", async () => {
+    mockCount.mockResolvedValue(50);
 
     const result = await reserveDMSlot("account_123");
 
-    expect(mockEval).toHaveBeenCalledWith(
-      expect.any(String),
-      1,
-      "rate:dm:account_123",
-      RATE_LIMIT_MAX,
-      3600
+    expect(mockCount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          instagramAccount: {
+            OR: [{ instagramId: "account_123" }, { id: "account_123" }],
+          },
+          status: { in: ["SENT", "WELCOME_SENT"] },
+        }),
+      })
     );
     expect(result.allowed).toBe(true);
     expect(result.reserved).toBe(true);
@@ -101,35 +86,25 @@ describe("reserveDMSlot", () => {
     expect(result.remainingDMs).toBe(139);
   });
 
-  it("should recommend requeue when the atomic reserve is denied", async () => {
-    mockEval.mockResolvedValue([0, 190, 0]);
+  it("should skip when at the hourly cap", async () => {
+    mockCount.mockResolvedValue(190);
 
-    const result = await reserveDMSlot("account_123", 0);
+    const result = await reserveDMSlot("account_123");
 
     expect(result.allowed).toBe(false);
     expect(result.reserved).toBe(false);
-    expect(result.shouldRequeue).toBe(true);
-    expect(result.shouldSkip).toBe(false);
-  });
-
-  it("should skip after max requeue attempts", async () => {
-    mockEval.mockResolvedValue(["0", "190", "0"]);
-
-    const result = await reserveDMSlot("account_123", 3);
-
-    expect(result.allowed).toBe(false);
     expect(result.shouldRequeue).toBe(false);
     expect(result.shouldSkip).toBe(true);
   });
 });
 
 describe("incrementDMCounter", () => {
-  it("should use the atomic reservation path", async () => {
-    mockEval.mockResolvedValue([1, 51, 139]);
+  it("should return the incremented hourly count estimate", async () => {
+    mockCount.mockResolvedValue(50);
 
     const count = await incrementDMCounter("account_123");
 
-    expect(mockEval).toHaveBeenCalled();
+    expect(mockCount).toHaveBeenCalled();
     expect(count).toBe(51);
   });
 });

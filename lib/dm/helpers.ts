@@ -1,8 +1,6 @@
-import { UnrecoverableError } from "bullmq";
 import { prisma } from "@/lib/db/client";
 import {
   MetaApiError,
-  PermissionError,
   TokenExpiredError,
   type GenericTemplateElement,
 } from "@/lib/meta/client";
@@ -40,14 +38,7 @@ export function formatError(error: unknown): string {
   return "Unknown error";
 }
 
-/**
- * Permanent Meta errors (expired token, missing permission) never succeed on
- * retry, so tell BullMQ to stop instead of burning the 3-attempt backoff.
- */
 export function toJobError(error: unknown): unknown {
-  if (error instanceof TokenExpiredError || error instanceof PermissionError) {
-    return new UnrecoverableError(formatError(error));
-  }
   return error;
 }
 

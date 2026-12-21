@@ -1,18 +1,13 @@
 # CampaignCue Production Deployment
 
-This app is designed as two deployable services:
-
-- **Web/API**: Next.js on Vercel.
-- **Worker**: a persistent Railway service running `npm run worker`.
-
-Postgres and Redis should be provisioned on Railway or another managed provider and shared by both services.
+This app runs as a single Next.js service backed by PostgreSQL (Neon or AWS/RDS).  
+Redis and the separate BullMQ worker have been removed for single-account simplicity — see [docs/redis-removal-tradeoffs.md](docs/redis-removal-tradeoffs.md) for details and future scale-up options.
 
 ## Required Environment Variables
 
-Copy `.env.example` and set every value in Vercel and Railway:
+Copy `.env.example` and set every value in your hosting environment:
 
 - `DATABASE_URL`
-- `REDIS_URL`
 - `NEXTAUTH_URL`
 - `NEXTAUTH_SECRET`
 - `CRON_SECRET`
@@ -45,25 +40,17 @@ npm run db:generate
 npm run db:migrate
 ```
 
-## Vercel Web/API
+## AWS Amplify (Gen 3 CLI)
 
-1. Create a Vercel project from this repository.
-2. Add all environment variables.
-3. Set the production domain as `NEXTAUTH_URL`.
-4. Deploy.
-5. Vercel Cron will call `/api/cron/refresh-tokens` daily using `vercel.json`.
+Prerequisites:
+- Node.js 24+
+- AWS CLI v2 (`aws amplifygen3 help`)
+- Authenticated session (`aws login`)
 
-## Railway Worker
-
-Create a second Railway service from the same repository.
-
-Start command:
-
-```bash
-npm run worker
-```
-
-Use the same `DATABASE_URL`, `REDIS_URL`, Meta, Stripe, and encryption environment variables as the Vercel app.
+Deploy steps:
+1. `aws amplifygen3 create --name campaigncue`
+2. Set environment variables with `aws amplifygen3 var set KEY VALUE`
+3. `aws amplifygen3 deploy` (preview) or `aws amplifygen3 deploy --env production`
 
 ## Stripe
 
@@ -90,4 +77,4 @@ Configure the webhook callback URL:
 https://your-domain.com/api/webhook
 ```
 
-Use `WEBHOOK_VERIFY_TOKEN` as the verify token. Public customer launch requires Meta App Review for Instagram messaging/comment permissions.
+Use `WEBHOOK_VERIFY_TOKEN` as the verify token.

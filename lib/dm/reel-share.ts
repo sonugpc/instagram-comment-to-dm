@@ -11,7 +11,6 @@
  * (SEND_LINK / FOLLOW_CONFIRM) resolve the pending log unchanged.
  */
 
-import type { Job } from "bullmq";
 import { prisma } from "@/lib/db/client";
 import {
   sendDirectMessage,
@@ -24,14 +23,21 @@ import {
   reserveWorkspaceDMSend,
 } from "@/lib/billing/usage";
 import { renderMessageWithTracking } from "@/lib/tracking/message";
-import { getDMQueue, type ProcessReelShareJob } from "./client";
 import {
   buildTemplateElements,
   flagAccountIfTokenInvalid,
   formatError,
-  toJobError,
   type CardPayload,
 } from "./helpers";
+
+export interface ProcessReelShareInput {
+  instagramAccountId: string;
+  senderIgsid: string;
+  messageId: string;
+  reelId?: string;
+  reelUrl?: string;
+  reelTitle?: string;
+}
 
 const TERMINAL_STATUSES = new Set([
   "SENT",
@@ -42,11 +48,9 @@ const TERMINAL_STATUSES = new Set([
 ]);
 
 export async function processReelShare(
-  job: Job<ProcessReelShareJob>
+  input: ProcessReelShareInput
 ): Promise<void> {
-  const { instagramAccountId, senderIgsid, messageId, reelId, reelUrl } =
-    job.data;
-  const requeueAttempt = job.data.requeueAttempt ?? 0;
+  const { instagramAccountId, senderIgsid, messageId, reelId, reelUrl } = input;
 
   const candidates = await prisma.automation.findMany({
     where: {
@@ -136,11 +140,11 @@ export async function processReelShare(
       create: {
         ...logBase,
         status: "PENDING",
-        attempts: job.attemptsMade + 1,
+        attempts: 1,
       },
       update: {
         status: "PENDING",
-        attempts: job.attemptsMade + 1,
+        attempts: 1,
         errorMessage: null,
       },
     });
@@ -157,30 +161,19 @@ export async function processReelShare(
       continue;
     }
 
-    const rateLimit = await reserveDMSlot(instagramAccountId, requeueAttempt);
+    const rateLimit = await reserveDMSlot(instagramAccountId);
     if (!rateLimit.allowed) {
       await releaseWorkspaceDMReservation(
         automation.workspaceId,
         usage.periodStart
       );
-      if (rateLimit.shouldSkip) {
-        await prisma.dmLog.update({
-          where: logKey,
-          data: {
-            status: "SKIPPED_RATE_LIMIT",
-            errorMessage: "Hourly Instagram DM rate limit reached",
-          },
-        });
-      } else if (rateLimit.shouldRequeue) {
-        await getDMQueue().add(
-          "process-reel-share",
-          { ...job.data, requeueAttempt: requeueAttempt + 1 },
-          {
-            delay: rateLimit.requeueDelayMs,
-            jobId: `reel_${instagramAccountId}_${messageId}_retry_${requeueAttempt + 1}`,
-          }
-        );
-      }
+      await prisma.dmLog.update({
+        where: logKey,
+        data: {
+          status: "SKIPPED_RATE_LIMIT",
+          errorMessage: "Hourly Instagram DM rate limit reached",
+        },
+      });
       continue;
     }
 
@@ -263,11 +256,11 @@ export async function processReelShare(
         where: logKey,
         data: {
           status: "FAILED",
-          attempts: job.attemptsMade + 1,
+          attempts: 1,
           errorMessage: formatError(error),
         },
       });
-      throw toJobError(error);
+      throw error;
     }
   }
 }

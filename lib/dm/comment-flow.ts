@@ -20,7 +20,7 @@ import {
   pickRandom,
   toJobError,
   type CardPayload,
-} from "@/lib/queue/helpers";
+} from "@/lib/dm/helpers";
 
 export interface CommentAutomationTarget {
   id: string;
@@ -369,7 +369,7 @@ export async function runCommentAutomation(
 
   let rateLimit;
   try {
-    rateLimit = await reserveDMSlot(igAccountId, requeueAttempt);
+    rateLimit = await reserveDMSlot(igAccountId);
     console.log(`[Worker] Rate limit check — allowed: ${rateLimit.allowed}`);
   } catch (error) {
     const errorMessage = formatError(error);

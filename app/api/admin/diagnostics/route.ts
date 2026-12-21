@@ -1,13 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentWorkspaceId } from "@/lib/auth";
 import { prisma } from "@/lib/db/client";
-import { getDMQueue } from "@/lib/queue/client";
-import { withTimeout } from "@/lib/ops/timeout";
-import { getWorkerAlerts, getWorkerHealth } from "@/lib/ops/worker-health";
 
 export const runtime = "nodejs";
-
-const REDIS_DIAGNOSTICS_TIMEOUT_MS = 4000;
 
 export async function GET() {
   const workspaceId = await getCurrentWorkspaceId();
@@ -18,45 +13,22 @@ export async function GET() {
     );
   }
 
-  let redisError: string | null = null;
-  const captureRedisError = (err: unknown) => {
-    const message = err instanceof Error ? err.message : "Redis check failed";
-    if (!redisError) redisError = message;
-  };
+  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
 
   const [
-    queueCounts,
-    workerHealth,
-    workerAlerts,
+    dmsSentLastHour,
     webhookFailures,
     billingEvents,
     dmFailures,
     tokenRefreshFailures,
     operationalEvents,
   ] = await Promise.all([
-    withTimeout(
-      getDMQueue().getJobCounts("waiting", "active", "delayed", "failed"),
-      REDIS_DIAGNOSTICS_TIMEOUT_MS,
-      "Queue job counts"
-    ).catch((err) => {
-      captureRedisError(err);
-      return null;
-    }),
-    withTimeout(
-      getWorkerHealth(),
-      REDIS_DIAGNOSTICS_TIMEOUT_MS,
-      "Worker health"
-    ).catch((err) => {
-      captureRedisError(err);
-      return { healthy: false, heartbeat: null, ageMs: null };
-    }),
-    withTimeout(
-      getWorkerAlerts(10),
-      REDIS_DIAGNOSTICS_TIMEOUT_MS,
-      "Worker alerts"
-    ).catch((err) => {
-      captureRedisError(err);
-      return [];
+    prisma.dmLog.count({
+      where: {
+        workspaceId,
+        status: { in: ["SENT", "WELCOME_SENT"] },
+        dmSentAt: { gte: oneHourAgo },
+      },
     }),
     prisma.webhookEvent.findMany({
       where: { workspaceId, status: "FAILED" },
@@ -136,10 +108,8 @@ export async function GET() {
   return NextResponse.json({
     success: true,
     data: {
-      queueCounts,
-      workerHealth,
-      workerAlerts,
-      redisError,
+      processingMode: "in_process_after",
+      dmsSentLastHour,
       webhookFailures,
       billingEvents,
       dmFailures,

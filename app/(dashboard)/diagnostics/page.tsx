@@ -4,24 +4,8 @@ import { useEffect, useState } from "react";
 import StatusBadge from "@/components/status-badge";
 
 interface DiagnosticsData {
-  queueCounts: Record<string, number>;
-  workerHealth: {
-    healthy: boolean;
-    ageMs: number | null;
-    heartbeat: {
-      checkedAt: string;
-      hostname?: string;
-      pid: number;
-      startedAt?: string;
-    } | null;
-  };
-  workerAlerts: Array<{
-    level: string;
-    message: string;
-    jobId?: string;
-    commentId?: string;
-    createdAt: string;
-  }>;
+  processingMode: string;
+  dmsSentLastHour: number;
   webhookFailures: Array<{
     id: string;
     object: string | null;
@@ -120,11 +104,6 @@ export default function DiagnosticsPage() {
     return <div className="glass rounded-2xl p-8 h-64 animate-pulse" />;
   }
 
-  const workerAgeSeconds =
-    data?.workerHealth.ageMs == null
-      ? null
-      : Math.round(data.workerHealth.ageMs / 1000);
-
   return (
     <div className="mx-auto max-w-5xl space-y-6 animate-fade-in">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -133,7 +112,7 @@ export default function DiagnosticsPage() {
             Production Diagnostics
           </h1>
           <p className="mt-1 text-sm text-muted">
-            Health, queues, webhook failures, billing events, and worker alerts.
+            DM processing, webhook failures, billing events, and operational logs.
           </p>
         </div>
         <button
@@ -144,63 +123,46 @@ export default function DiagnosticsPage() {
         </button>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-4">
         <div className="glass rounded-2xl p-5">
           <p className="text-xs font-semibold uppercase text-muted">
-            Worker health
+            Processing mode
           </p>
-          <p
-            className={`mt-3 text-2xl font-bold ${
-              data?.workerHealth.healthy ? "text-success" : "text-warning"
-            }`}
-          >
-            {data?.workerHealth.healthy ? "Healthy" : "Needs attention"}
+          <p className="mt-3 text-lg font-bold text-success">
+            Direct (after)
           </p>
           <p className="mt-2 text-xs text-muted">
-            {workerAgeSeconds == null
-              ? "No heartbeat found"
-              : `Last heartbeat ${workerAgeSeconds}s ago`}
+            No Redis queue required
           </p>
         </div>
-        {["waiting", "active", "delayed", "failed"].map((key) => (
-          <div key={key} className="glass rounded-2xl p-5">
-            <p className="text-xs font-semibold uppercase text-muted">
-              Queue {key}
-            </p>
-            <p className="mt-3 text-2xl font-bold text-foreground">
-              {data?.queueCounts[key] ?? 0}
-            </p>
-          </div>
-        ))}
+        <div className="glass rounded-2xl p-5">
+          <p className="text-xs font-semibold uppercase text-muted">
+            DMs sent (1h)
+          </p>
+          <p className="mt-3 text-2xl font-bold text-foreground">
+            {data?.dmsSentLastHour ?? 0}
+          </p>
+          <p className="mt-2 text-xs text-muted">
+            Cap: 190 / hour
+          </p>
+        </div>
+        <div className="glass rounded-2xl p-5">
+          <p className="text-xs font-semibold uppercase text-muted">
+            Recent DM issues
+          </p>
+          <p className="mt-3 text-2xl font-bold text-foreground">
+            {data?.dmFailures.length ?? 0}
+          </p>
+        </div>
+        <div className="glass rounded-2xl p-5">
+          <p className="text-xs font-semibold uppercase text-muted">
+            Webhook failures
+          </p>
+          <p className="mt-3 text-2xl font-bold text-foreground">
+            {data?.webhookFailures.length ?? 0}
+          </p>
+        </div>
       </div>
-
-      <Section title="Recent Worker Alerts">
-        {data?.workerAlerts.length ? (
-          <div className="space-y-3">
-            {data.workerAlerts.map((alert) => (
-              <div
-                key={`${alert.createdAt}-${alert.jobId ?? alert.message}`}
-                className="rounded-xl border border-border bg-surface/50 p-4"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-foreground">
-                    {alert.message}
-                  </p>
-                  <span className="rounded-full bg-error/10 px-2 py-1 text-xs font-semibold text-error">
-                    {alert.level}
-                  </span>
-                </div>
-                <p className="mt-2 text-xs text-muted">
-                  {formatDate(alert.createdAt)}
-                  {alert.commentId ? ` · ${alert.commentId}` : ""}
-                </p>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState label="No worker alerts recorded." />
-        )}
-      </Section>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Campaign DM Failures And Skips">

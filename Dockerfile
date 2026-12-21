@@ -1,6 +1,4 @@
-# One image, two processes:
-#   web:    node server.js
-#   worker: npx tsx worker/dm-worker.ts   (see docker-compose.prod.yml)
+# Single Next.js web/API image
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
